@@ -787,3 +787,13 @@ button:disabled {
     overflow-x: hidden;
   }
 }
+
+.demo-banner {
+  background: #fff7ed;
+  border-bottom: 1px solid #fed7aa;
+  color: #9a3412;
+  font-size: 13px;
+  line-height: 1.4;
+  padding: 8px 16px;
+  text-align: center;
+}
