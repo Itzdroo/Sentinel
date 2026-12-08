@@ -20,7 +20,12 @@ logger = logging.getLogger(__name__)
 def create_app() -> FastAPI:
     configure_structured_logging()
     settings = Settings.from_env()
-    app = FastAPI(title="Smart Contract Flow Analyzer", version="0.1.0")
+    if settings.public_demo:
+        # Public demo: hide the auto-generated API docs so the disabled
+        # case/watchlist/complaint endpoints are not advertised.
+        app = FastAPI(title="Smart Contract Flow Analyzer", version="0.1.0", docs_url=None, redoc_url=None, openapi_url=None)
+    else:
+        app = FastAPI(title="Smart Contract Flow Analyzer", version="0.1.0")
     app.state.settings = settings
     app.state.analyzer = FlowAnalyzer(settings)
     app.include_router(router)
