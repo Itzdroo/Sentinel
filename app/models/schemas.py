@@ -280,3 +280,107 @@ class CaseSummary(BaseModel):
 class CaseRecord(CaseSummary):
     request: AnalyzeRequest
     payload: SankeyPayload
+
+class TimelineEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    timestamp: int | None = None
+    block_number: int | None = Field(default=None, ge=0)
+    description: str
+
+
+class ExchangeTouchpoint(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    address: str
+    exchange_name: str | None = None
+    transfer_count: int = Field(default=0, ge=0)
+    total_value: float = Field(default=0.0, ge=0)
+    first_seen_at: int | None = None
+    last_seen_at: int | None = None
+
+
+class FreezeRequestDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    exchange_address: str
+    exchange_name: str | None = None
+    subject: str
+    body: str
+    evidence_tx_hashes: list[str] = Field(default_factory=list)
+
+
+class ComplaintPackage(BaseModel):
+    """Police/regulator-ready package for a traced incident."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str
+    generated_at: int = Field(ge=0)
+    chain: str
+    target: str
+    complainant_name: str | None = None
+    complaint_reference: str | None = None
+    plain_language_summary: list[str] = Field(default_factory=list)
+    timeline: list[TimelineEntry] = Field(default_factory=list)
+    suspected_wallets: list[str] = Field(default_factory=list)
+    exchange_touchpoints: list[ExchangeTouchpoint] = Field(default_factory=list)
+    freeze_requests: list[FreezeRequestDraft] = Field(default_factory=list)
+    findings_summary: list[str] = Field(default_factory=list)
+    recommended_actions: list[str] = Field(default_factory=list)
+
+
+class ComplaintReportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    request: AnalyzeRequest
+    complainant_name: str | None = Field(default=None, max_length=200)
+    complaint_reference: str | None = Field(default=None, max_length=100)
+
+
+class WatchlistCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    chain: str = "ethereum"
+    address: str = Field(min_length=42, max_length=42)
+    label: str | None = Field(default=None, max_length=200)
+
+    @field_validator("address")
+    @classmethod
+    def validate_address(cls, value: str) -> str:
+        if not ADDRESS_RE.match(value):
+            raise ValueError("address must be a 20-byte hex address")
+        return value
+
+    @field_validator("chain")
+    @classmethod
+    def validate_chain(cls, value: str) -> str:
+        key = value.strip().lower()
+        if key not in CHAIN_REGISTRY:
+            raise ValueError(f"chain must be one of: {', '.join(sorted(CHAIN_REGISTRY))}")
+        return key
+
+
+class WatchlistEntry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    watch_id: str
+    chain: str
+    address: str
+    label: str | None = None
+    created_at: int = Field(ge=0)
+    last_checked_block: int | None = Field(default=None, ge=0)
+
+
+class WatchlistAlert(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    alert_id: str
+    watch_id: str
+    chain: str
+    watched_address: str
+    tx_hash: str
+    block_number: int = Field(ge=0)
+    direction: Literal["incoming", "outgoing"]
+    counterparty: str
+    detected_at: int = Field(ge=0)
