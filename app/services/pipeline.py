@@ -4,9 +4,11 @@ import logging
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
+from app.core.chains import get_chain_config, resolve_rpc_url
 from app.core.config import Settings
 from app.core.exceptions import AnalyzerError, DecodeError
 from app.models.schemas import AnalysisMetadata, AnalyzeRequest, DecodedTransferEvent, SankeyPayload
+from app.services.cases import CaseStore
 from app.services.decoder import TransferDecoder
 from app.services.etherscan import EtherscanClient
 from app.services.feature_store import FeatureStore
@@ -25,39 +27,59 @@ logger = logging.getLogger(__name__)
 class FlowAnalyzer:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self.ethereum = EthereumClient(settings)
-        self.provider_fingerprint = provider_fingerprint(settings.ethereum_rpc_url)
         self.cache = AnalysisCache(settings.persistence_path, ttl_seconds=settings.cache_ttl_seconds)
-        self.etherscan = EtherscanClient(
-            api_key=settings.etherscan_api_key,
-            base_url=settings.etherscan_base_url,
-            calls_per_second=settings.etherscan_calls_per_second,
-        )
-        self.ingestion = IngestionEngine(self.ethereum)
+        self.cases = CaseStore(settings.persistence_path)
+        self.ingestion = IngestionEngine()
         self.decoder = TransferDecoder()
         self.graph_factory = GraphConstructionFactory()
         self.heuristics = ForensicsHeuristicsEngine()
         self.feature_store = FeatureStore(self.heuristics)
         self.report_builder = UseCaseReportBuilder()
         self.serializer = D3PayloadSerializer()
+        self._clients: dict[str, EthereumClient] = {}
+        self._etherscan_clients: dict[str, EtherscanClient] = {}
+        self._provider_fingerprints: dict[str, str] = {}
+
+    def client_for(self, chain: str) -> EthereumClient:
+        if chain not in self._clients:
+            rpc_url = resolve_rpc_url(chain)
+            self._clients[chain] = EthereumClient(self.settings, rpc_url=rpc_url)
+            self._provider_fingerprints[chain] = provider_fingerprint(f"{chain}:{rpc_url}")
+        return self._clients[chain]
+
+    def etherscan_for(self, chain: str) -> EtherscanClient:
+        if chain not in self._etherscan_clients:
+            config = get_chain_config(chain)
+            self._etherscan_clients[chain] = EtherscanClient(
+                api_key=self.settings.etherscan_api_key,
+                base_url=config.explorer_api_url,
+                calls_per_second=self.settings.etherscan_calls_per_second,
+            )
+        return self._etherscan_clients[chain]
+
+    def provider_fingerprint_for(self, chain: str) -> str:
+        self.client_for(chain)
+        return self._provider_fingerprints[chain]
 
     def analyze(self, request: AnalyzeRequest) -> SankeyPayload:
+        client = self.client_for(request.chain)
+        fingerprint = self.provider_fingerprint_for(request.chain)
         if self.settings.cache_enabled and request.use_cache:
-            cached = self.cache.get(request, provider_fingerprint=self.provider_fingerprint)
+            cached = self.cache.get(request, provider_fingerprint=fingerprint)
             if cached is not None:
                 return cached
 
-        self.ethereum.ensure_connected()
+        client.ensure_connected()
 
-        ingestion_result = self.ingestion.fetch(request)
+        ingestion_result = self.ingestion.fetch(request, client)
         decoded_events: list[DecodedTransferEvent] = []
         warnings = list(ingestion_result.warnings)
 
         for raw_log in ingestion_result.raw_logs:
             try:
-                block_timestamp = self.ethereum.get_block_timestamp(int(raw_log["blockNumber"]))
-                token_metadata = self.ethereum.get_token_metadata(raw_log["address"])
-                explicit_abi = self._safe_contract_abi(raw_log["address"], warnings)
+                block_timestamp = client.get_block_timestamp(int(raw_log["blockNumber"]))
+                token_metadata = client.get_token_metadata(raw_log["address"])
+                explicit_abi = self._safe_contract_abi(request.chain, raw_log["address"], warnings)
                 decoded_event = self.decoder.decode(
                     raw_log,
                     token_metadata=token_metadata,
@@ -75,6 +97,7 @@ class FlowAnalyzer:
             graph,
             decoded_events,
             narrow_block_window=request.narrow_block_window,
+            thresholds=request.thresholds,
         )
         anomalies = feature_result.findings
         finding_counts = Counter(f"{finding.type}:{finding.severity}" for finding in anomalies)
@@ -94,6 +117,7 @@ class FlowAnalyzer:
             profile=request.analysis_profile,
         )
         metadata = AnalysisMetadata(
+            chain=request.chain,
             target=request.target,
             target_type=request.target_type,
             analysis_profile=request.analysis_profile,
@@ -116,12 +140,12 @@ class FlowAnalyzer:
         payload = self.serializer.serialize(graph, anomalies=anomalies, report=report, metadata=metadata)
         payload.wallet_features = feature_result.wallet_features
         if self.settings.cache_enabled and request.use_cache:
-            self.cache.set(request, payload, provider_fingerprint=self.provider_fingerprint)
+            self.cache.set(request, payload, provider_fingerprint=fingerprint)
         return payload
 
-    def _safe_contract_abi(self, contract_address: str, warnings: list[str]) -> list[dict] | None:
+    def _safe_contract_abi(self, chain: str, contract_address: str, warnings: list[str]) -> list[dict] | None:
         try:
-            return self.etherscan.get_contract_abi(contract_address)
+            return self.etherscan_for(chain).get_contract_abi(contract_address)
         except AnalyzerError as exc:
             warning = f"ABI lookup skipped for {contract_address}: {exc.message}"
             if warning not in warnings and len(warnings) < 25:
