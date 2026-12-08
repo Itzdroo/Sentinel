@@ -8,8 +8,22 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.chains import describe_chains
 from app.core.exceptions import AnalyzerError
-from app.models.schemas import AnalysisProfile, AnalyzeRequest, CaseCreateRequest, CaseRecord, CaseSummary, SankeyPayload
+from app.models.schemas import (
+    AnalysisProfile,
+    AnalyzeRequest,
+    CaseCreateRequest,
+    CaseRecord,
+    CaseSummary,
+    ComplaintPackage,
+    ComplaintReportRequest,
+    SankeyPayload,
+    WatchlistAlert,
+    WatchlistCreateRequest,
+    WatchlistEntry,
+)
+from app.services.complaint import build_complaint_package
 from app.services.pipeline import FlowAnalyzer
+from app.services.watchlist import WatchlistScanner
 
 
 router = APIRouter(prefix="/api", tags=["analysis"])
@@ -117,3 +131,50 @@ def delete_case(case_id: str, analyzer: FlowAnalyzer = Depends(get_analyzer)) ->
     if not analyzer.cases.delete(case_id):
         raise HTTPException(status_code=404, detail={"message": "Case not found", "details": {"case_id": case_id}})
     return {"deleted": True, "case_id": case_id}
+
+@router.post("/complaint-report", response_model=ComplaintPackage)
+async def complaint_report(
+    body: ComplaintReportRequest,
+    analyzer: FlowAnalyzer = Depends(get_analyzer),
+) -> ComplaintPackage:
+    payload = await _run_analysis(analyzer, body.request)
+    return build_complaint_package(
+        payload,
+        complainant_name=body.complainant_name,
+        complaint_reference=body.complaint_reference,
+        registry=analyzer.exchange_registry,
+    )
+
+
+@router.post("/watchlist", response_model=WatchlistEntry, status_code=201)
+def add_watch(
+    body: WatchlistCreateRequest,
+    analyzer: FlowAnalyzer = Depends(get_analyzer),
+) -> WatchlistEntry:
+    return analyzer.watchlist.add(chain=body.chain, address=body.address, label=body.label)
+
+
+@router.get("/watchlist", response_model=list[WatchlistEntry])
+def list_watchlist(analyzer: FlowAnalyzer = Depends(get_analyzer)) -> list[WatchlistEntry]:
+    return analyzer.watchlist.list()
+
+
+@router.delete("/watchlist/{watch_id}")
+def delete_watch(watch_id: str, analyzer: FlowAnalyzer = Depends(get_analyzer)) -> dict[str, object]:
+    if not analyzer.watchlist.delete(watch_id):
+        raise HTTPException(status_code=404, detail={"message": "Watch not found", "details": {"watch_id": watch_id}})
+    return {"deleted": True, "watch_id": watch_id}
+
+
+@router.post("/watchlist/check")
+async def check_watchlist(analyzer: FlowAnalyzer = Depends(get_analyzer)) -> dict[str, object]:
+    scanner = WatchlistScanner(analyzer.watchlist, analyzer.client_for)
+    try:
+        return await run_in_threadpool(scanner.check_all)
+    except AnalyzerError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"message": exc.message, "details": exc.details}) from exc
+
+
+@router.get("/watchlist/alerts", response_model=list[WatchlistAlert])
+def list_watchlist_alerts(analyzer: FlowAnalyzer = Depends(get_analyzer)) -> list[WatchlistAlert]:
+    return analyzer.watchlist.list_alerts()
