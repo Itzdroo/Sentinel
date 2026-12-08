@@ -218,4 +218,4 @@ def alert_from_log(entry: WatchlistEntry, log: dict[str, Any]) -> WatchlistAlert
         direction=direction,
         counterparty=counterparty,
         detected_at=int(time.time()),
-                  )
+    )
