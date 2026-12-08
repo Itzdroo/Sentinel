@@ -25,6 +25,7 @@ class Settings(BaseModel):
     cache_enabled: bool = True
     cache_ttl_seconds: int = Field(default=900, ge=0)
     persistence_path: Path = Field(default=APP_DIR.parent / "data" / "analyzer_cache.sqlite3")
+    public_demo: bool = Field(default=False)
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -40,4 +41,5 @@ class Settings(BaseModel):
             cache_enabled=os.getenv("CACHE_ENABLED", "true").lower() in {"1", "true", "yes", "on"},
             cache_ttl_seconds=int(os.getenv("CACHE_TTL_SECONDS", "900")),
             persistence_path=Path(os.getenv("PERSISTENCE_PATH", str(APP_DIR.parent / "data" / "analyzer_cache.sqlite3"))),
+            public_demo=os.getenv("PUBLIC_DEMO", "false").lower() in {"1", "true", "yes", "on"},
         )
