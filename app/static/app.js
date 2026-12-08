@@ -27,6 +27,34 @@ const exportFormat = document.querySelector("#export-format");
 const graphBanner = document.querySelector("#graph-banner");
 const graphPopup = document.querySelector("#graph-popup");
 const cacheInput = document.querySelector("#use-cache");
+const chainSelect = document.querySelector("#chain");
+
+async function loadChains() {
+  try {
+    const response = await fetch("/api/chains", { headers: { Accept: "application/json" } });
+    if (!response.ok) {
+      return;
+    }
+    const data = await response.json();
+    const chains = Array.isArray(data.chains) ? data.chains : [];
+    const configured = chains.filter((chain) => chain.configured);
+    if (!configured.length || !chainSelect) {
+      return;
+    }
+    chainSelect.innerHTML = "";
+    for (const chain of configured) {
+      const option = document.createElement("option");
+      option.value = chain.key;
+      option.textContent = chain.display_name;
+      chainSelect.appendChild(option);
+    }
+  } catch (error) {
+    // Keep the default Ethereum option when the chain list cannot be loaded.
+  }
+}
+
+loadChains();
+
 const cancelButton = document.querySelector("#cancel-button");
 
 let activeRequest = null;
