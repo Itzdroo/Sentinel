@@ -63,7 +63,22 @@ window.addEventListener("DOMContentLoaded", () => {
   if (window.lucide) {
     window.lucide.createIcons();
   }
+  revealDemoBanner();
 });
+
+async function revealDemoBanner() {
+  try {
+    const response = await fetch("/api/demo-status", { headers: { Accept: "application/json" } });
+    if (!response.ok) return;
+    const status = await response.json();
+    if (status.public_demo) {
+      const banner = document.getElementById("demo-banner");
+      if (banner) banner.hidden = false;
+    }
+  } catch {
+    // Demo banner is informational only; ignore failures.
+  }
+}
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
