@@ -6,10 +6,35 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
+from app.core.chains import CHAIN_REGISTRY
+
 
 ADDRESS_RE = re.compile(r"^0x[a-fA-F0-9]{40}$")
 TX_HASH_RE = re.compile(r"^0x[a-fA-F0-9]{64}$")
 AnalysisProfile = Literal["defi_audit", "incident_response", "compliance_reporting"]
+
+
+class HeuristicThresholds(BaseModel):
+    """Tunable cutoffs for the forensic heuristics.
+
+    Defaults preserve the original rule behaviour; override per request (POST
+    /api/analyze) to trade recall for precision on a specific case.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    peel_ratio: float = Field(default=0.9, ge=0.0, le=1.0)
+    peel_min_path_length: int = Field(default=3, ge=2)
+    flash_loan_in_out_ratio: float = Field(default=0.8, ge=0.0, le=1.0)
+    flash_loan_min_batch: int = Field(default=2, ge=2)
+    drain_ratio: float = Field(default=0.8, ge=0.0, le=1.0)
+    drain_high_severity_ratio: float = Field(default=0.95, ge=0.0, le=1.0)
+    rug_drain_ratio: float = Field(default=0.9, ge=0.0, le=1.0)
+    rug_min_recipients: int = Field(default=3, ge=1)
+    bridge_min_events: int = Field(default=6, ge=1)
+    bridge_min_counterparties: int = Field(default=5, ge=1)
+    splitter_min_recipients: int = Field(default=6, ge=2)
+    splitter_high_severity_recipients: int = Field(default=10, ge=2)
 
 
 class AnalyzeRequest(BaseModel):
@@ -21,6 +46,9 @@ class AnalyzeRequest(BaseModel):
     max_depth: int = Field(default=1, ge=0, le=4)
     narrow_block_window: int = Field(default=2, ge=0, le=100)
     analysis_profile: AnalysisProfile = "incident_response"
+    chain: str = "ethereum"
+    max_total_logs: int | None = Field(default=None, ge=1, le=100_000)
+    thresholds: HeuristicThresholds | None = None
     use_cache: bool = True
     incident_started_at: datetime | None = None
     complaint_received_at: datetime | None = None
@@ -31,6 +59,14 @@ class AnalyzeRequest(BaseModel):
         if ADDRESS_RE.match(value) or TX_HASH_RE.match(value):
             return value
         raise ValueError("target must be a 20-byte Ethereum address or 32-byte transaction hash")
+
+    @field_validator("chain")
+    @classmethod
+    def validate_chain(cls, value: str) -> str:
+        key = value.strip().lower()
+        if key not in CHAIN_REGISTRY:
+            raise ValueError(f"chain must be one of: {', '.join(sorted(CHAIN_REGISTRY))}")
+        return key
 
     @field_validator("to_block", mode="before")
     @classmethod
@@ -186,6 +222,7 @@ class UseCaseReport(BaseModel):
 class AnalysisMetadata(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    chain: str = "ethereum"
     target: str
     target_type: Literal["address", "transaction"]
     analysis_profile: AnalysisProfile
@@ -218,3 +255,28 @@ class SankeyPayload(BaseModel):
     wallet_features: list[WalletFeatureVector] = Field(default_factory=list)
     report: UseCaseReport
     metadata: AnalysisMetadata
+
+
+class CaseCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=200)
+    notes: str | None = Field(default=None, max_length=2000)
+    request: AnalyzeRequest
+
+
+class CaseSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    case_id: str
+    name: str
+    chain: str
+    target: str
+    analysis_profile: AnalysisProfile
+    created_at: int = Field(ge=0)
+    notes: str | None = None
+
+
+class CaseRecord(CaseSummary):
+    request: AnalyzeRequest
+    payload: SankeyPayload

@@ -3,10 +3,12 @@ from __future__ import annotations
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
+from app.core.chains import describe_chains
 from app.core.exceptions import AnalyzerError
-from app.models.schemas import AnalysisProfile, AnalyzeRequest, SankeyPayload
+from app.models.schemas import AnalysisProfile, AnalyzeRequest, CaseCreateRequest, CaseRecord, CaseSummary, SankeyPayload
 from app.services.pipeline import FlowAnalyzer
 
 
@@ -31,6 +33,11 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@router.get("/chains")
+def list_chains() -> dict[str, object]:
+    return {"chains": describe_chains()}
+
+
 @router.get("/analyze", response_model=SankeyPayload)
 async def analyze_get(
     target: str = Query(..., min_length=42, max_length=66),
@@ -39,22 +46,32 @@ async def analyze_get(
     max_depth: int = Query(1, ge=0, le=4),
     narrow_block_window: int = Query(2, ge=0, le=100),
     analysis_profile: AnalysisProfile = Query("incident_response"),
+    chain: str = Query("ethereum"),
+    max_total_logs: int | None = Query(None, ge=1, le=100_000),
     use_cache: bool = Query(True),
     incident_started_at: str | None = Query(None),
     complaint_received_at: str | None = Query(None),
     analyzer: FlowAnalyzer = Depends(get_analyzer),
 ) -> SankeyPayload:
-    request = AnalyzeRequest(
-        target=target,
-        from_block=from_block,
-        to_block=to_block,
-        max_depth=max_depth,
-        narrow_block_window=narrow_block_window,
-        analysis_profile=analysis_profile,
-        use_cache=use_cache,
-        incident_started_at=parse_optional_datetime(incident_started_at),
-        complaint_received_at=parse_optional_datetime(complaint_received_at),
-    )
+    try:
+        request = AnalyzeRequest(
+            target=target,
+            from_block=from_block,
+            to_block=to_block,
+            max_depth=max_depth,
+            narrow_block_window=narrow_block_window,
+            analysis_profile=analysis_profile,
+            chain=chain,
+            max_total_logs=max_total_logs,
+            use_cache=use_cache,
+            incident_started_at=parse_optional_datetime(incident_started_at),
+            complaint_received_at=parse_optional_datetime(complaint_received_at),
+        )
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"message": "Invalid analysis request", "details": {"errors": exc.errors(include_context=False)}},
+        ) from exc
     return await _run_analysis(analyzer, request)
 
 
@@ -71,3 +88,32 @@ async def _run_analysis(analyzer: FlowAnalyzer, request: AnalyzeRequest) -> Sank
         return await run_in_threadpool(analyzer.analyze, request)
     except AnalyzerError as exc:
         raise HTTPException(status_code=exc.status_code, detail={"message": exc.message, "details": exc.details}) from exc
+
+@router.post("/cases", response_model=CaseSummary, status_code=201)
+async def create_case(
+    body: CaseCreateRequest,
+    analyzer: FlowAnalyzer = Depends(get_analyzer),
+) -> CaseSummary:
+    payload = await _run_analysis(analyzer, body.request)
+    record = analyzer.cases.create(name=body.name, request=body.request, payload=payload, notes=body.notes)
+    return record
+
+
+@router.get("/cases", response_model=list[CaseSummary])
+def list_cases(analyzer: FlowAnalyzer = Depends(get_analyzer)) -> list[CaseSummary]:
+    return analyzer.cases.list()
+
+
+@router.get("/cases/{case_id}", response_model=CaseRecord)
+def get_case(case_id: str, analyzer: FlowAnalyzer = Depends(get_analyzer)) -> CaseRecord:
+    record = analyzer.cases.get(case_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail={"message": "Case not found", "details": {"case_id": case_id}})
+    return record
+
+
+@router.delete("/cases/{case_id}")
+def delete_case(case_id: str, analyzer: FlowAnalyzer = Depends(get_analyzer)) -> dict[str, object]:
+    if not analyzer.cases.delete(case_id):
+        raise HTTPException(status_code=404, detail={"message": "Case not found", "details": {"case_id": case_id}})
+    return {"deleted": True, "case_id": case_id}

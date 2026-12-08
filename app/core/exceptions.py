@@ -28,3 +28,7 @@ class DecodeError(AnalyzerError):
 
 class RateLimitError(AnalyzerError):
     status_code = 429
+
+
+class ChainUnavailableError(AnalyzerError):
+    status_code = 400

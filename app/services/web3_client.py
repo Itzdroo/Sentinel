@@ -13,6 +13,19 @@ from app.services.backoff import is_retryable_message, retry_with_backoff
 
 
 TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+
+# Provider error fragments that mean "narrow the block range and try again"
+# (Alchemy log-response caps, Infura 10k result limits, Ankr range limits, ...).
+LOG_LIMIT_ERROR_MARKERS = (
+    "more than",
+    "response size",
+    "query returned more",
+    "range too large",
+    "block range is too",
+    "too many results",
+    "limit exceeded",
+    "exceed",
+)
 ERC721_TRANSFER_TOPIC = TRANSFER_TOPIC
 
 ERC20_STRING_ABI: list[dict[str, Any]] = [
@@ -65,10 +78,11 @@ logger = logging.getLogger(__name__)
 
 
 class EthereumClient:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, rpc_url: str | None = None) -> None:
         self.settings = settings
+        self.rpc_url = rpc_url or settings.ethereum_rpc_url
         provider = Web3.HTTPProvider(
-            settings.ethereum_rpc_url,
+            self.rpc_url,
             request_kwargs={"timeout": settings.rpc_timeout_seconds},
         )
         self.w3 = Web3(provider)
@@ -83,7 +97,7 @@ class EthereumClient:
                 "rpc_call_failed",
                 extra={"event_name": "rpc_failure", "action": "check provider connection", "error_type": type(exc).__name__},
             )
-            raise RpcConnectionError("Could not reach Ethereum RPC provider", details={"error": str(exc)}) from exc
+            raise RpcConnectionError("Could not reach RPC provider", details={"rpc_url": self.rpc_url, "error": str(exc)}) from exc
 
     def checksum_address(self, address: str) -> str:
         try:
@@ -141,16 +155,58 @@ class EthereumClient:
     ) -> list[dict[str, Any]]:
         logs: list[dict[str, Any]] = []
         for start, end in self._block_chunks(from_block, to_block):
-            params: dict[str, Any] = {
-                "fromBlock": start,
-                "toBlock": end,
-                "topics": topics,
-            }
-            if filter_address is not None:
-                params["address"] = filter_address
-            chunk = self._rpc_call(lambda: self.w3.eth.get_logs(params), "fetch transfer logs")
-            logs.extend(normalize_log(log) for log in chunk)
+            logs.extend(
+                self._get_logs_in_range(
+                    start_block=start,
+                    end_block=end,
+                    topics=topics,
+                    filter_address=filter_address,
+                )
+            )
         return logs
+
+    def _get_logs_in_range(
+        self,
+        *,
+        start_block: int,
+        end_block: int,
+        topics: list[str | None],
+        filter_address: str | None,
+    ) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {
+            "fromBlock": start_block,
+            "toBlock": end_block,
+            "topics": topics,
+        }
+        if filter_address is not None:
+            params["address"] = filter_address
+        try:
+            chunk = self._rpc_call(lambda: self.w3.eth.get_logs(params), "fetch transfer logs")
+        except RpcQueryError as exc:
+            if start_block < end_block and self._is_log_limit_error(exc):
+                midpoint = (start_block + end_block) // 2
+                logger.info(
+                    "log_range_split",
+                    extra={"from_block": start_block, "to_block": end_block, "split_at": midpoint},
+                )
+                return self._get_logs_in_range(
+                    start_block=start_block,
+                    end_block=midpoint,
+                    topics=topics,
+                    filter_address=filter_address,
+                ) + self._get_logs_in_range(
+                    start_block=midpoint + 1,
+                    end_block=end_block,
+                    topics=topics,
+                    filter_address=filter_address,
+                )
+            raise
+        return [normalize_log(log) for log in chunk]
+
+    @staticmethod
+    def _is_log_limit_error(exc: RpcQueryError) -> bool:
+        text = f"{exc.message} {exc.details}".lower()
+        return any(marker in text for marker in LOG_LIMIT_ERROR_MARKERS)
 
     def get_block_timestamp(self, block_number: int) -> int:
         if block_number in self._timestamp_cache:

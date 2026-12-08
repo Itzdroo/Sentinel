@@ -17,7 +17,7 @@ class Settings(BaseModel):
     ethereum_rpc_url: str = Field(default="http://localhost:8545")
     rpc_timeout_seconds: int = Field(default=20, ge=1, le=120)
     block_chunk_size: int = Field(default=5_000, ge=1, le=100_000)
-    max_total_logs: int = Field(default=2_000, ge=1, le=100_000)
+    max_total_logs: int = Field(default=20_000, ge=1, le=100_000)
     max_trace_addresses: int = Field(default=100, ge=1, le=10_000)
     etherscan_api_key: str | None = None
     etherscan_base_url: str = Field(default="https://api.etherscan.io/api")
@@ -32,7 +32,7 @@ class Settings(BaseModel):
             ethereum_rpc_url=os.getenv("ETHEREUM_RPC_URL", "http://localhost:8545"),
             rpc_timeout_seconds=int(os.getenv("RPC_TIMEOUT_SECONDS", "20")),
             block_chunk_size=int(os.getenv("BLOCK_CHUNK_SIZE", "5000")),
-            max_total_logs=int(os.getenv("MAX_TOTAL_LOGS", "2000")),
+            max_total_logs=int(os.getenv("MAX_TOTAL_LOGS", "20000")),
             max_trace_addresses=int(os.getenv("MAX_TRACE_ADDRESSES", "100")),
             etherscan_api_key=os.getenv("ETHERSCAN_API_KEY") or None,
             etherscan_base_url=os.getenv("ETHERSCAN_BASE_URL", "https://api.etherscan.io/api"),

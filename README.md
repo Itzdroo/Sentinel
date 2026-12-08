@@ -4,7 +4,7 @@ Smart Contract Flow Analyzer is a forensic Ethereum MVP that traces ERC-20 and E
 
 ## What It Does
 
-- Ingests historical logs from an Ethereum RPC provider
+- Ingests historical logs from EVM RPC providers (Ethereum, Polygon, BSC, Arbitrum, Base)
 - Decodes transfer events with ABI-aware fallback logic
 - Builds a NetworkX graph of wallet-to-wallet value flow
 - Flags peeling chains, splitter/mixer behavior, and exchange touchpoints
@@ -18,6 +18,40 @@ Smart Contract Flow Analyzer is a forensic Ethereum MVP that traces ERC-20 and E
 - `Incident response, DeFi auditing, and compliance reporting modes`
 - `Timeline filtering for complaint-time investigations`
 - `Local cache for repeated analyst queries`
+
+## Multi-Chain Support
+
+The analyzer runs against any registered EVM chain. Set the chain's RPC env var and pass `chain` on the analyze request:
+
+| Chain | Env var | Default |
+| --- | --- | --- |
+| Ethereum | `ETHEREUM_RPC_URL` | `http://localhost:8545` |
+| Polygon | `POLYGON_RPC_URL` | disabled until set |
+| BNB Smart Chain | `BSC_RPC_URL` | disabled until set |
+| Arbitrum One | `ARBITRUM_RPC_URL` | disabled until set |
+| Base | `BASE_RPC_URL` | disabled until set |
+
+`GET /api/chains` lists the registry and which chains are configured. The web UI shows a chain selector built from it.
+
+## Case Management
+
+Analyses can be saved as named cases (SQLite, alongside the cache):
+
+- `POST /api/cases` with `{"name": ..., "notes": ..., "request": {<analyze request>}}` runs the analysis and stores it
+- `GET /api/cases` lists saved cases
+- `GET /api/cases/{case_id}` returns the full stored payload
+- `DELETE /api/cases/{case_id}` removes a case
+
+## Tuning Detection Thresholds
+
+Every heuristic cutoff (peel ratio, fan-out counts, drain ratios, ...) lives in `HeuristicThresholds`. Defaults preserve the original behaviour; `POST /api/analyze` accepts a `thresholds` object to tune precision per case. Large block ranges are fetched adaptively: when a provider rejects a log query for size, the range is split and retried automatically, and the default `MAX_TOTAL_LOGS` cap is now 20,000 (override per request with `max_total_logs`).
+
+## Tests
+
+```
+pip install -r requirements-dev.txt
+pytest
+```
 
 ## Tech Stack
 
