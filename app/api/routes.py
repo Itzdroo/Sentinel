@@ -33,6 +33,29 @@ def get_analyzer(request: Request) -> FlowAnalyzer:
     return request.app.state.analyzer
 
 
+def require_not_demo(request: Request) -> None:
+    """Block stateful investigation features on public demo instances.
+
+    Cases, the watchlist and complaint reports can carry real complainant
+    names, complaint references and investigation notes. The app has no user
+    accounts or isolation, so on a publicly shared deployment these endpoints
+    are disabled entirely via PUBLIC_DEMO=true.
+    """
+    if request.app.state.settings.public_demo:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "message": "Case, watchlist and complaint-report features are disabled on this public demo instance.",
+                "details": {"public_demo": True},
+            },
+        )
+
+
+@router.get("/demo-status")
+def demo_status(request: Request) -> dict[str, bool]:
+    return {"public_demo": request.app.state.settings.public_demo}
+
+
 def parse_optional_datetime(value: str | None) -> datetime | None:
     if value is None:
         return None
@@ -107,6 +130,7 @@ async def _run_analysis(analyzer: FlowAnalyzer, request: AnalyzeRequest) -> Sank
 async def create_case(
     body: CaseCreateRequest,
     analyzer: FlowAnalyzer = Depends(get_analyzer),
+    _: None = Depends(require_not_demo),
 ) -> CaseSummary:
     payload = await _run_analysis(analyzer, body.request)
     record = analyzer.cases.create(name=body.name, request=body.request, payload=payload, notes=body.notes)
@@ -114,12 +138,12 @@ async def create_case(
 
 
 @router.get("/cases", response_model=list[CaseSummary])
-def list_cases(analyzer: FlowAnalyzer = Depends(get_analyzer)) -> list[CaseSummary]:
+def list_cases(analyzer: FlowAnalyzer = Depends(get_analyzer), _: None = Depends(require_not_demo)) -> list[CaseSummary]:
     return analyzer.cases.list()
 
 
 @router.get("/cases/{case_id}", response_model=CaseRecord)
-def get_case(case_id: str, analyzer: FlowAnalyzer = Depends(get_analyzer)) -> CaseRecord:
+def get_case(case_id: str, analyzer: FlowAnalyzer = Depends(get_analyzer), _: None = Depends(require_not_demo)) -> CaseRecord:
     record = analyzer.cases.get(case_id)
     if record is None:
         raise HTTPException(status_code=404, detail={"message": "Case not found", "details": {"case_id": case_id}})
@@ -127,7 +151,7 @@ def get_case(case_id: str, analyzer: FlowAnalyzer = Depends(get_analyzer)) -> Ca
 
 
 @router.delete("/cases/{case_id}")
-def delete_case(case_id: str, analyzer: FlowAnalyzer = Depends(get_analyzer)) -> dict[str, object]:
+def delete_case(case_id: str, analyzer: FlowAnalyzer = Depends(get_analyzer), _: None = Depends(require_not_demo)) -> dict[str, object]:
     if not analyzer.cases.delete(case_id):
         raise HTTPException(status_code=404, detail={"message": "Case not found", "details": {"case_id": case_id}})
     return {"deleted": True, "case_id": case_id}
@@ -136,6 +160,7 @@ def delete_case(case_id: str, analyzer: FlowAnalyzer = Depends(get_analyzer)) ->
 async def complaint_report(
     body: ComplaintReportRequest,
     analyzer: FlowAnalyzer = Depends(get_analyzer),
+    _: None = Depends(require_not_demo),
 ) -> ComplaintPackage:
     payload = await _run_analysis(analyzer, body.request)
     return build_complaint_package(
@@ -150,24 +175,25 @@ async def complaint_report(
 def add_watch(
     body: WatchlistCreateRequest,
     analyzer: FlowAnalyzer = Depends(get_analyzer),
+    _: None = Depends(require_not_demo),
 ) -> WatchlistEntry:
     return analyzer.watchlist.add(chain=body.chain, address=body.address, label=body.label)
 
 
 @router.get("/watchlist", response_model=list[WatchlistEntry])
-def list_watchlist(analyzer: FlowAnalyzer = Depends(get_analyzer)) -> list[WatchlistEntry]:
+def list_watchlist(analyzer: FlowAnalyzer = Depends(get_analyzer), _: None = Depends(require_not_demo)) -> list[WatchlistEntry]:
     return analyzer.watchlist.list()
 
 
 @router.delete("/watchlist/{watch_id}")
-def delete_watch(watch_id: str, analyzer: FlowAnalyzer = Depends(get_analyzer)) -> dict[str, object]:
+def delete_watch(watch_id: str, analyzer: FlowAnalyzer = Depends(get_analyzer), _: None = Depends(require_not_demo)) -> dict[str, object]:
     if not analyzer.watchlist.delete(watch_id):
         raise HTTPException(status_code=404, detail={"message": "Watch not found", "details": {"watch_id": watch_id}})
     return {"deleted": True, "watch_id": watch_id}
 
 
 @router.post("/watchlist/check")
-async def check_watchlist(analyzer: FlowAnalyzer = Depends(get_analyzer)) -> dict[str, object]:
+async def check_watchlist(analyzer: FlowAnalyzer = Depends(get_analyzer), _: None = Depends(require_not_demo)) -> dict[str, object]:
     scanner = WatchlistScanner(analyzer.watchlist, analyzer.client_for)
     try:
         return await run_in_threadpool(scanner.check_all)
@@ -176,5 +202,5 @@ async def check_watchlist(analyzer: FlowAnalyzer = Depends(get_analyzer)) -> dic
 
 
 @router.get("/watchlist/alerts", response_model=list[WatchlistAlert])
-def list_watchlist_alerts(analyzer: FlowAnalyzer = Depends(get_analyzer)) -> list[WatchlistAlert]:
+def list_watchlist_alerts(analyzer: FlowAnalyzer = Depends(get_analyzer), _: None = Depends(require_not_demo)) -> list[WatchlistAlert]:
     return analyzer.watchlist.list_alerts()
