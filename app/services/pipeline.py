@@ -5,10 +5,15 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 from app.core.chains import get_chain_config, resolve_rpc_url
-from app.core.config import Settings
+from app.core.config import APP_DIR, Settings
 from app.core.exceptions import AnalyzerError, DecodeError
 from app.models.schemas import AnalysisMetadata, AnalyzeRequest, DecodedTransferEvent, SankeyPayload
+import os
+from pathlib import Path
+
 from app.services.cases import CaseStore
+from app.services.complaint import ExchangeRegistry
+from app.services.watchlist import WatchlistStore
 from app.services.decoder import TransferDecoder
 from app.services.etherscan import EtherscanClient
 from app.services.feature_store import FeatureStore
@@ -29,6 +34,10 @@ class FlowAnalyzer:
         self.settings = settings
         self.cache = AnalysisCache(settings.persistence_path, ttl_seconds=settings.cache_ttl_seconds)
         self.cases = CaseStore(settings.persistence_path)
+        self.watchlist = WatchlistStore(settings.persistence_path)
+        self.exchange_registry = ExchangeRegistry(
+            Path(os.getenv("EXCHANGE_REGISTRY_PATH", str(APP_DIR / "data" / "exchanges.json")))
+        )
         self.ingestion = IngestionEngine()
         self.decoder = TransferDecoder()
         self.graph_factory = GraphConstructionFactory()
