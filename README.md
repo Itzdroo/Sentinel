@@ -33,6 +33,21 @@ The analyzer runs against any registered EVM chain. Set the chain's RPC env var 
 
 `GET /api/chains` lists the registry and which chains are configured. The web UI shows a chain selector built from it.
 
+## Complaint Reports and Freeze Requests
+
+`POST /api/complaint-report` takes an analyze request plus optional complainant name and complaint/FIR reference, and returns a police-ready package: a plain-language summary, a transfer timeline, suspected wallets, exchange touchpoints, and a draft freeze/KYC-preservation request per exchange touchpoint. Known exchange addresses can be registered in `app/data/exchanges.json` (or `EXCHANGE_REGISTRY_PATH`); unregistered exchange-like wallets are still flagged by behavior.
+
+## Wallet Watchlist
+
+Follow a flagged wallet and get alerted when it moves:
+
+- `POST /api/watchlist` with `{chain, address, label}` starts watching (first check only sets a baseline block)
+- `POST /api/watchlist/check` scans every watched wallet for transfers since its last checked block and records alerts
+- `GET /api/watchlist/alerts` lists recorded alerts (tx hash, direction, counterparty, block)
+- `GET /api/watchlist` and `DELETE /api/watchlist/{id}` manage entries
+
+Call the check endpoint on a schedule (cron/Taskfile) to turn this into periodic alerting.
+
 ## Case Management
 
 Analyses can be saved as named cases (SQLite, alongside the cache):
