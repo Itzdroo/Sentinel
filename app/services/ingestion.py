@@ -17,12 +17,23 @@ class IngestionResult:
 class IngestionEngine:
     def fetch(self, request: AnalyzeRequest, client: EthereumClient) -> IngestionResult:
         from_block, to_block = client.resolve_block_range(request.from_block, request.to_block)
+        range_warnings: list[str] = []
+        cap = client.settings.max_block_range
+        requested = to_block - from_block + 1
+        if requested > cap:
+            # Wide ranges make free-tier RPC providers reject the log fetch.
+            # Clamp to a safe window and tell the user instead of failing.
+            range_warnings.append(
+                f"Block range capped to {cap} blocks per analysis on this deployment "
+                f"(requested {requested}). Adjust From/To block to scan a different window."
+            )
+            to_block = from_block + cap - 1
         if request.target_type == "transaction":
             logs = client.get_transfer_logs_for_transaction(request.target)
             for log in logs:
                 log["analysisDepth"] = 0
             return IngestionResult(raw_logs=logs)
-        return self._trace_address(
+        result = self._trace_address(
             client=client,
             root_address=request.target,
             from_block=from_block,
@@ -30,6 +41,8 @@ class IngestionEngine:
             max_depth=min(request.max_depth, 4),
             max_logs=request.max_total_logs or client.settings.max_total_logs,
         )
+        result.warnings = range_warnings + result.warnings
+        return result
 
     def _trace_address(
         self,
