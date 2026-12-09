@@ -71,10 +71,13 @@ class AnalyzeRequest(BaseModel):
     @field_validator("to_block", mode="before")
     @classmethod
     def validate_to_block(cls, value: object) -> int | Literal["latest"]:
-        if value == "latest":
-            return "latest"
-        if isinstance(value, str) and value.isdigit():
-            return int(value)
+        if isinstance(value, str):
+            trimmed = value.strip()
+            # An emptied To-block field means "scan up to the latest block".
+            if not trimmed or trimmed == "latest":
+                return "latest"
+            if trimmed.isdigit():
+                return int(trimmed)
         if isinstance(value, int):
             return value
         raise ValueError("to_block must be an integer block number or 'latest'")
