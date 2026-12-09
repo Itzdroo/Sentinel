@@ -26,6 +26,7 @@ class Settings(BaseModel):
     cache_ttl_seconds: int = Field(default=900, ge=0)
     persistence_path: Path = Field(default=APP_DIR.parent / "data" / "analyzer_cache.sqlite3")
     public_demo: bool = Field(default=False)
+    max_block_range: int = Field(default=5, ge=1, le=100_000)
     database_url: str | None = None
     admin_key: str | None = None
     analytics_db_path: Path = Field(default=APP_DIR.parent / "data" / "analytics.sqlite3")
@@ -46,6 +47,7 @@ class Settings(BaseModel):
             cache_ttl_seconds=int(os.getenv("CACHE_TTL_SECONDS", "900")),
             persistence_path=Path(os.getenv("PERSISTENCE_PATH", str(APP_DIR.parent / "data" / "analyzer_cache.sqlite3"))),
             public_demo=os.getenv("PUBLIC_DEMO", "false").lower() in {"1", "true", "yes", "on"},
+            max_block_range=int(os.getenv("MAX_BLOCK_RANGE", "5")),
             database_url=os.getenv("DATABASE_URL") or None,
             admin_key=os.getenv("ADMIN_KEY") or None,
             analytics_db_path=Path(os.getenv("ANALYTICS_DB_PATH", str(APP_DIR.parent / "data" / "analytics.sqlite3"))),
