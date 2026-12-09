@@ -26,6 +26,10 @@ class Settings(BaseModel):
     cache_ttl_seconds: int = Field(default=900, ge=0)
     persistence_path: Path = Field(default=APP_DIR.parent / "data" / "analyzer_cache.sqlite3")
     public_demo: bool = Field(default=False)
+    database_url: str | None = None
+    admin_key: str | None = None
+    analytics_db_path: Path = Field(default=APP_DIR.parent / "data" / "analytics.sqlite3")
+    analytics_salt: str = Field(default="sentinel-demo-analytics")
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -42,4 +46,8 @@ class Settings(BaseModel):
             cache_ttl_seconds=int(os.getenv("CACHE_TTL_SECONDS", "900")),
             persistence_path=Path(os.getenv("PERSISTENCE_PATH", str(APP_DIR.parent / "data" / "analyzer_cache.sqlite3"))),
             public_demo=os.getenv("PUBLIC_DEMO", "false").lower() in {"1", "true", "yes", "on"},
+            database_url=os.getenv("DATABASE_URL") or None,
+            admin_key=os.getenv("ADMIN_KEY") or None,
+            analytics_db_path=Path(os.getenv("ANALYTICS_DB_PATH", str(APP_DIR.parent / "data" / "analytics.sqlite3"))),
+            analytics_salt=os.getenv("ANALYTICS_SALT", "sentinel-demo-analytics"),
         )
