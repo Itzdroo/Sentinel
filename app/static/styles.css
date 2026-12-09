@@ -797,3 +797,55 @@ button:disabled {
   padding: 8px 16px;
   text-align: center;
 }
+
+.updates-card .updates-sub {
+  color: #64748b;
+  font-size: 13px;
+  margin: 4px 0 8px;
+}
+
+.updates-form {
+  display: flex;
+  gap: 8px;
+}
+
+.updates-form input {
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  flex: 1;
+  font-size: 14px;
+  min-width: 0;
+  padding: 8px 10px;
+}
+
+.updates-form button {
+  background: #1d4ed8;
+  border: none;
+  border-radius: 8px;
+  color: #fff;
+  cursor: pointer;
+  font-size: 13px;
+  padding: 8px 12px;
+  white-space: nowrap;
+}
+
+.updates-form button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.updates-consent {
+  color: #64748b;
+  font-size: 12px;
+  margin: 6px 0 0;
+}
+
+.updates-status {
+  color: #166534;
+  font-size: 13px;
+  margin: 6px 0 0;
+}
+
+.updates-status.error {
+  color: #b91c1c;
+}

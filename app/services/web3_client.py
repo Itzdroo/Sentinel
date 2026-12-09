@@ -200,7 +200,11 @@ class EthereumClient:
                     topics=topics,
                     filter_address=filter_address,
                 )
-            raise
+            raise RpcQueryError(
+                "The RPC provider could not return transfer logs for this block range. "
+                "Try a narrower From/To block window and retry.",
+                details={"from_block": start_block, "to_block": end_block, "error": str(exc.details.get("error", exc.message))},
+            ) from exc
         return [normalize_log(log) for log in chunk]
 
     @staticmethod

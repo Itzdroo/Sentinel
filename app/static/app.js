@@ -28,6 +28,8 @@ const graphBanner = document.querySelector("#graph-banner");
 const graphPopup = document.querySelector("#graph-popup");
 const cacheInput = document.querySelector("#use-cache");
 const chainSelect = document.querySelector("#chain");
+const updatesForm = document.querySelector("#updates-form");
+const updatesStatus = document.querySelector("#updates-status");
 
 async function loadChains() {
   try {
@@ -74,6 +76,8 @@ async function revealDemoBanner() {
     if (status.public_demo) {
       const banner = document.getElementById("demo-banner");
       if (banner) banner.hidden = false;
+      const updatesCard = document.getElementById("updates-card");
+      if (updatesCard) updatesCard.hidden = false;
     }
   } catch {
     // Demo banner is informational only; ignore failures.
@@ -107,6 +111,41 @@ featureCards.forEach((button) => {
     featureCards.forEach((item) => item.classList.toggle("active", item === button));
   });
 });
+
+if (updatesForm) {
+  updatesForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const emailInput = document.querySelector("#updates-email");
+    const button = document.querySelector("#updates-submit");
+    updatesStatus.hidden = true;
+    button.disabled = true;
+    try {
+      const response = await fetch("/api/signup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ email: emailInput.value.trim(), consent: true }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const message =
+          data && data.detail && data.detail.message ? data.detail.message : "Something went wrong. Try again.";
+        throw new Error(message);
+      }
+      updatesStatus.textContent = data.already_registered
+        ? "You're already on the list."
+        : "You're on the list.";
+      updatesStatus.classList.remove("error");
+      updatesStatus.hidden = false;
+      emailInput.value = "";
+    } catch (error) {
+      updatesStatus.textContent = error.message;
+      updatesStatus.classList.add("error");
+      updatesStatus.hidden = false;
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
 
 exportReportButton.addEventListener("click", () => {
   if (!state.payload?.report) {

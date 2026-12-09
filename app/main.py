@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from app.api.routes import router
 from app.core.config import STATIC_DIR, Settings
 from app.core.logging_config import configure_structured_logging, request_id_context
+from app.services.analytics import EVENT_VISIT, AnalyticsStore
 from app.services.pipeline import FlowAnalyzer
 
 
@@ -28,6 +29,11 @@ def create_app() -> FastAPI:
         app = FastAPI(title="Smart Contract Flow Analyzer", version="0.1.0")
     app.state.settings = settings
     app.state.analyzer = FlowAnalyzer(settings)
+    app.state.analytics = AnalyticsStore(
+        database_url=settings.database_url,
+        sqlite_path=settings.analytics_db_path,
+        salt=settings.analytics_salt,
+    )
     app.include_router(router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
@@ -74,7 +80,15 @@ def create_app() -> FastAPI:
             request_id_context.reset(context_token)
 
     @app.get("/", include_in_schema=False)
-    def index() -> FileResponse:
+    def index(request: Request) -> FileResponse:
+        analytics: AnalyticsStore = request.app.state.analytics
+        analytics.safe_record_event(
+            EVENT_VISIT,
+            visitor_hash=analytics.visitor_hash(
+                request.client.host if request.client else None,
+                request.headers.get("user-agent"),
+            ),
+        )
         return FileResponse(STATIC_DIR / "index.html")
 
     return app

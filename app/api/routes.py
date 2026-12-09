@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import secrets
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import ValidationError
+from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app.core.chains import describe_chains
+from app.services.analytics import EVENT_ANALYSIS, AnalyticsStore
 from app.core.exceptions import AnalyzerError
 from app.models.schemas import (
     AnalysisProfile,
@@ -33,6 +36,30 @@ def get_analyzer(request: Request) -> FlowAnalyzer:
     return request.app.state.analyzer
 
 
+def get_analytics(request: Request) -> AnalyticsStore:
+    return request.app.state.analytics
+
+
+def require_admin(request: Request, key: str | None) -> None:
+    """Guard the private analytics and signup-export views.
+
+    The app has no user accounts, so these views are protected by a shared
+    ADMIN_KEY env var instead. When ADMIN_KEY is not set they are disabled
+    entirely (404).
+    """
+    admin_key = request.app.state.settings.admin_key
+    if not admin_key:
+        raise HTTPException(status_code=404, detail="Not found")
+    provided = request.headers.get("x-admin-key") or key
+    if not provided or not secrets.compare_digest(provided, admin_key):
+        raise HTTPException(status_code=403, detail="Invalid admin key")
+
+
+class SignupRequest(BaseModel):
+    email: str
+    consent: bool = True
+
+
 def require_not_demo(request: Request) -> None:
     """Block stateful investigation features on public demo instances.
 
@@ -54,6 +81,49 @@ def require_not_demo(request: Request) -> None:
 @router.get("/demo-status")
 def demo_status(request: Request) -> dict[str, bool]:
     return {"public_demo": request.app.state.settings.public_demo}
+
+
+@router.post("/signup", status_code=201)
+async def signup(
+    payload: SignupRequest,
+    analytics: AnalyticsStore = Depends(get_analytics),
+) -> dict[str, object]:
+    """Optional updates-list signup.
+
+    Intentionally open in demo mode: it is an optional email box for
+    visitors who want Sentinel updates, not a gate in front of the demo.
+    """
+    try:
+        return await run_in_threadpool(analytics.add_signup, email=payload.email, consent=payload.consent)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail={"message": "Enter a valid email address."}) from exc
+
+
+@router.get("/analytics/summary")
+async def analytics_summary(
+    request: Request,
+    key: str | None = Query(None),
+    analytics: AnalyticsStore = Depends(get_analytics),
+) -> dict[str, object]:
+    """Private usage counts: visits, analyses, unique visitors, signups."""
+    require_admin(request, key)
+    return await run_in_threadpool(analytics.summary)
+
+
+@router.get("/signups")
+async def list_signups(
+    request: Request,
+    key: str | None = Query(None),
+    format: str = Query("json", pattern="^(json|csv)$"),
+    analytics: AnalyticsStore = Depends(get_analytics),
+) -> object:
+    """Private export of the updates list, as JSON or CSV."""
+    require_admin(request, key)
+    if format == "csv":
+        csv_text = await run_in_threadpool(analytics.signups_csv)
+        return PlainTextResponse(csv_text, media_type="text/csv")
+    signups = await run_in_threadpool(analytics.list_signups)
+    return {"signups": signups, "count": len(signups)}
 
 
 def parse_optional_datetime(value: str | None) -> datetime | None:
@@ -88,7 +158,9 @@ async def analyze_get(
     use_cache: bool = Query(True),
     incident_started_at: str | None = Query(None),
     complaint_received_at: str | None = Query(None),
+    http_request: Request = None,
     analyzer: FlowAnalyzer = Depends(get_analyzer),
+    analytics: AnalyticsStore = Depends(get_analytics),
 ) -> SankeyPayload:
     try:
         request = AnalyzeRequest(
@@ -109,22 +181,39 @@ async def analyze_get(
             status_code=422,
             detail={"message": "Invalid analysis request", "details": {"errors": exc.errors(include_context=False)}},
         ) from exc
-    return await _run_analysis(analyzer, request)
+    return await _run_analysis(analyzer, request, analytics=analytics, http_request=http_request)
 
 
 @router.post("/analyze", response_model=SankeyPayload)
 async def analyze_post(
     request: AnalyzeRequest,
+    http_request: Request = None,
     analyzer: FlowAnalyzer = Depends(get_analyzer),
+    analytics: AnalyticsStore = Depends(get_analytics),
 ) -> SankeyPayload:
-    return await _run_analysis(analyzer, request)
+    return await _run_analysis(analyzer, request, analytics=analytics, http_request=http_request)
 
 
-async def _run_analysis(analyzer: FlowAnalyzer, request: AnalyzeRequest) -> SankeyPayload:
+async def _run_analysis(
+    analyzer: FlowAnalyzer,
+    request: AnalyzeRequest,
+    *,
+    analytics: AnalyticsStore | None = None,
+    http_request: Request | None = None,
+) -> SankeyPayload:
     try:
-        return await run_in_threadpool(analyzer.analyze, request)
+        payload = await run_in_threadpool(analyzer.analyze, request)
     except AnalyzerError as exc:
         raise HTTPException(status_code=exc.status_code, detail={"message": exc.message, "details": exc.details}) from exc
+    if analytics is not None:
+        visitor = None
+        if http_request is not None:
+            visitor = analytics.visitor_hash(
+                http_request.client.host if http_request.client else None,
+                http_request.headers.get("user-agent"),
+            )
+        analytics.safe_record_event(EVENT_ANALYSIS, visitor_hash=visitor)
+    return payload
 
 @router.post("/cases", response_model=CaseSummary, status_code=201)
 async def create_case(

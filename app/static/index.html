@@ -71,7 +71,7 @@
             </label>
             <label>
               <span>To block</span>
-              <input id="to-block" name="to_block" value="latest" required />
+              <input id="to-block" name="to_block" value="latest" placeholder="latest" />
             </label>
             <label>
               <span>Max depth</span>
@@ -143,6 +143,16 @@
         <section>
           <h2>Warnings</h2>
           <div id="warning-list" class="finding-list muted">None</div>
+        </section>
+        <section class="updates-card" id="updates-card" hidden>
+          <h2>Get Sentinel updates</h2>
+          <p class="updates-sub">New chains and features are on the way. Leave your email if you want a heads-up.</p>
+          <form id="updates-form" class="updates-form">
+            <input id="updates-email" type="email" required autocomplete="email" placeholder="you@example.com" />
+            <button id="updates-submit" type="submit">Notify me</button>
+          </form>
+          <p class="updates-consent">We'll only email you about Sentinel.</p>
+          <p id="updates-status" class="updates-status" hidden></p>
         </section>
       </aside>
     </main>
