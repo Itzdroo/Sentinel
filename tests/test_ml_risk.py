@@ -125,3 +125,15 @@ def test_engine_survives_an_empty_case() -> None:
     assert assessment.exit_hop is None
     assert assessment.ranking == []
     assert assessment.wallets_scored == 0
+
+
+def test_root_is_scored_for_an_audit_profile_only() -> None:
+    events = peeling_case()
+    graph = GraphConstructionFactory().build(events, max_depth=1)
+    engine = MlRiskEngine()
+
+    incident = engine.assess(graph, events, [], target=VICTIM, profile="incident_response")
+    audit = engine.assess(graph, events, [], target=VICTIM, profile="defi_audit")
+
+    assert VICTIM.lower() not in [row.address for row in incident.ranking]
+    assert VICTIM.lower() in [row.address for row in audit.ranking]
