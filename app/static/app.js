@@ -759,10 +759,19 @@ function placeDefaultLabels(selection, position) {
       const endAnchored = anchor.x > chartSize().width - 150;
       const left = endAnchored ? anchor.x - node.r - 7 - width : anchor.x + node.r + 7;
       const box = { left, right: left + width, top: anchor.y - 8, bottom: anchor.y + 7 };
-      const collides = placed.some(
-        (other) =>
-          box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top,
-      );
+      const collides =
+        placed.some(
+          (other) =>
+            box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top,
+        ) ||
+        Array.from(position.entries()).some(
+          ([id, point]) =>
+            id !== node.id &&
+            box.left < point.x + point.r + 2 &&
+            box.right > point.x - point.r - 2 &&
+            box.top < point.y + point.r + 2 &&
+            box.bottom > point.y - point.r - 2,
+        );
       if (collides) {
         label.classed("is-shown", false);
         return;
