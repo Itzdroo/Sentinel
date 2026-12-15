@@ -76,7 +76,9 @@ def _epoch(value: str | None) -> int:
     return int(parsed.replace(tzinfo=parsed.tzinfo or timezone.utc).timestamp())
 
 
-def wallet_row(address: str, transfers: list[dict], label: int, source: str) -> dict | None:
+def wallet_row(
+    address: str, transfers: list[dict], label: int, source: str, *, censored: bool = False
+) -> dict | None:
     events = [event for event in (to_event(item) for item in transfers) if event is not None]
     if len(events) < MIN_TRANSFERS:
         return None
@@ -89,6 +91,7 @@ def wallet_row(address: str, transfers: list[dict], label: int, source: str) -> 
         "label": label,
         "source": source,
         "transfers": len(events),
+        "censored": censored,
         "first_block": profile.first_block,
         "last_block": profile.last_block,
         "features": profile.features,
@@ -148,11 +151,11 @@ def build_positives(client: BlockscoutClient, rows: Rows, wanted: int, budget: f
         if address in rows.seen:
             continue
         try:
-            transfers = client.token_transfers(address, max_pages=MAX_PAGES)
+            transfers, has_more = client.token_transfers_capped(address, max_pages=MAX_PAGES)
         except BlockscoutError as exc:
             print(f"positives: {address}: {exc}")
             continue
-        rows.add(wallet_row(address, transfers, 1, "scamsniffer"))
+        rows.add(wallet_row(address, transfers, 1, "scamsniffer", censored=has_more))
         if index % 40 == 0:
             print(f"positives: {index}/{len(candidates)} scanned, {len(rows)} rows, {client.requests} requests")
     print(f"positives: done, {len(rows)} rows, {client.requests} requests, {client.cache_hits} cache hits")
@@ -208,11 +211,11 @@ def build_negatives(client: BlockscoutClient, rows: Rows, wanted: int, budget: f
                 continue
             excluded.add(address)
             try:
-                transfers = client.token_transfers(address, max_pages=MAX_PAGES)
+                transfers, has_more = client.token_transfers_capped(address, max_pages=MAX_PAGES)
             except BlockscoutError as exc:
                 print(f"negatives: {address}: {exc}")
                 continue
-            rows.add(wallet_row(address, transfers, 0, "ordinary_eoa"))
+            rows.add(wallet_row(address, transfers, 0, "ordinary_eoa", censored=has_more))
         if len(rows) % 25 == 0:
             print(f"negatives: {len(rows)}/{wanted} rows, {client.requests} requests")
     print(f"negatives: done, {len(rows)} rows, {client.requests} requests, {client.cache_hits} cache hits")
@@ -234,11 +237,11 @@ def build_external(client: BlockscoutClient, budget: float) -> None:
             if address in rows.seen:
                 continue
             try:
-                transfers = client.token_transfers(address, max_pages=MAX_PAGES)
+                transfers, has_more = client.token_transfers_capped(address, max_pages=MAX_PAGES)
             except BlockscoutError as exc:
                 print(f"external {source}: {address}: {exc}")
                 continue
-            rows.add(wallet_row(address, transfers, label, source))
+            rows.add(wallet_row(address, transfers, label, source, censored=has_more))
         print(f"external {source}: {len(rows)} rows")
         if time.monotonic() > deadline:
             return
