@@ -368,6 +368,16 @@ function renderRankRow(row) {
   return item;
 }
 
+function dedupeFindings(findings) {
+  const seen = new Set();
+  return (findings || []).filter((finding) => {
+    const key = `${finding.type}|${finding.node || ""}|${finding.description}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 function shortAddress(value) {
   const text = String(value || "");
   return text.length > 16 ? `${text.slice(0, 8)}\u2026${text.slice(-6)}` : text;
@@ -485,17 +495,19 @@ function renderStats(payload) {
 }
 
 function renderFindings(findings) {
-  if (!findings.length) {
+  const unique = dedupeFindings(findings);
+  if (!unique.length) {
     anomalyList.className = "finding-list muted";
     anomalyList.textContent = "None";
     return;
   }
   anomalyList.className = "finding-list";
-  anomalyList.replaceChildren(...findings.map((finding) => {
+  anomalyList.replaceChildren(...unique.map((finding) => {
     const item = document.createElement("article");
     item.className = `finding ${finding.severity}`;
     const title = document.createElement("strong");
-    title.textContent = `${titleCase(finding.type)} - ${finding.severity}`;
+    const wallet = finding.node ? ` - ${shortAddress(finding.node)}` : "";
+    title.textContent = `${titleCase(finding.type)} - ${finding.severity}${wallet}`;
     const description = document.createElement("div");
     description.textContent = finding.description;
     const path = document.createElement("code");
@@ -995,9 +1007,11 @@ function buildReportHtml(payload) {
     (role) =>
       `<li><strong>${escapeHtml(titleCase(role.role))}</strong> <span class="addr">${escapeHtml(role.address)}</span> <span class="muted">${Math.round(role.confidence * 100)}%</span></li>`,
   );
-  const findings = anomalies.map(
+  const findings = dedupeFindings(anomalies).map(
     (finding) =>
-      `<li><strong>${escapeHtml(titleCase(finding.type))}</strong> <span class="muted">${escapeHtml(finding.severity)}</span> ${escapeHtml(finding.description)}</li>`,
+      `<li><strong>${escapeHtml(titleCase(finding.type))}</strong> <span class="muted">${escapeHtml(finding.severity)}${
+        finding.node ? ` - ${escapeHtml(finding.node)}` : ""
+      }</span> ${escapeHtml(finding.description)}</li>`,
   );
 
   return `<!doctype html>
