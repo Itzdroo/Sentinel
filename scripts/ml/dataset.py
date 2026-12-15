@@ -303,16 +303,12 @@ def build_external(client: BlockscoutClient, budget: float) -> None:
         rows = Rows(BUILD_DIR / f"external-{source}.jsonl")
         labels = load_labels(source)
         candidates = sample(labels["addresses"], wanted, SEED + 2)
-        for address in candidates:
-            if time.monotonic() > deadline:
-                print(f"external {source}: budget reached, {len(rows)} rows")
-                break
-            if address in rows.seen:
-                continue
-            try:
-                transfers, has_more = client.token_transfers_capped(address, max_pages=MAX_PAGES)
-            except BlockscoutError as exc:
-                print(f"external {source}: {address}: {exc}")
+        pending = [address for address in candidates if address not in rows.seen]
+        if time.monotonic() > deadline:
+            print(f"external {source}: budget reached, {len(rows)} rows")
+            break
+        for address, transfers, has_more in fetch_many(client, pending, workers=args_workers[0]):
+            if transfers is None:
                 continue
             rows.add(wallet_row(address, transfers, label, source, censored=has_more))
         print(f"external {source}: {len(rows)} rows")
