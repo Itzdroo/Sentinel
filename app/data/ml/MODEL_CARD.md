@@ -98,6 +98,27 @@ what transfer looks like: the lists overlap but are not the same thing, and Ethe
 whether a hack-tagged address is the attacker, an intermediary or a loss address. A model that scored
 them as high as its training positives would be suspicious, not impressive.
 
+## Why a logistic model ships when the trees score higher
+
+`scripts/ml/compare_models.py` fits the same rows with the same split and reports the alternatives.
+Holdout of 84 wallets:
+
+| Model | ROC AUC | PR AUC | Precision at 25 | Per-wallet explanation |
+| --- | --- | --- | --- | --- |
+| Logistic (shipped) | 0.872 | 0.905 | 0.920 | exact: intercept plus one term per feature |
+| LightGBM, depth 2 | 0.921 | 0.927 | 0.960 | SHAP additive, exact for the trees |
+| LightGBM, depth 3 | 0.923 | 0.928 | 0.960 | SHAP additive, exact for the trees |
+| Random forest | 0.910 | 0.913 | 0.920 | feature importances only, nothing per wallet |
+
+The boosted trees are ahead by about 0.05 ROC AUC, which on a holdout of 84 wallets is a couple of
+wallets either way, not a settled difference. The shipped model stays logistic for one reason: an
+investigator has to defend a flag, and "the intercept plus one term per feature" is a sentence
+someone can say in a charge sheet, while "SHAP values from a 200-tree ensemble" is not.
+
+If the gap holds when the sample is several times larger, the honest move is to revisit it with SHAP
+values and a written explanation of what a SHAP contribution means to a non-specialist. That decision
+belongs to Dhruv, not to a pipeline default.
+
 ## What this number does not say
 
 - **The negative class is assumed benign, not verified.** An ordinary wallet sampled from a
