@@ -65,40 +65,8 @@ window.addEventListener("DOMContentLoaded", () => {
   if (window.lucide) {
     window.lucide.createIcons();
   }
-  applyThemeFromUrl();
-  wireThemeSwitch();
   revealDemoBanner();
 });
-
-const THEMES = ["soft", "editorial", "dense"];
-
-function applyThemeFromUrl() {
-  const params = new URLSearchParams(window.location.search);
-  const requested = params.get("theme");
-  setTheme(THEMES.includes(requested) ? requested : document.documentElement.dataset.theme || "soft");
-}
-
-function setTheme(theme) {
-  document.documentElement.dataset.theme = theme;
-  document.querySelectorAll("[data-theme-choice]").forEach((button) => {
-    button.classList.toggle("active", button.dataset.themeChoice === theme);
-  });
-}
-
-function wireThemeSwitch() {
-  document.querySelectorAll("[data-theme-choice]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const theme = button.dataset.themeChoice;
-      setTheme(theme);
-      const url = new URL(window.location.href);
-      url.searchParams.set("theme", theme);
-      window.history.replaceState({}, "", url);
-      if (state.payload) {
-        renderChart(state.payload);
-      }
-    });
-  });
-}
 
 async function revealDemoBanner() {
   try {
@@ -367,20 +335,28 @@ function renderRankRow(row) {
   address.title = row.address;
   const meta = document.createElement("span");
   meta.className = "rank-meta";
-  const hops = row.hops_from_exit_hop ? ` · ${row.hops_from_exit_hop} hop${row.hops_from_exit_hop > 1 ? "s" : ""} from exit` : "";
+  const hops = row.hops_from_exit_hop
+    ? ` \u00b7 ${row.hops_from_exit_hop} hop${row.hops_from_exit_hop > 1 ? "s" : ""} from exit`
+    : "";
   meta.textContent = `${row.band} risk${hops}`;
   const drivers = document.createElement("span");
   drivers.className = "rank-drivers";
   const ordered = [...(row.drivers || [])].sort((a, b) => b.contribution - a.contribution);
   drivers.textContent = ordered
     .slice(0, 3)
-    .map((driver) => `${driver.label} ${formatDriverValue(driver)} ${driver.contribution >= 0 ? "+" : "\u2212"}${Math.abs(driver.contribution).toFixed(2)}`)
-    .join(" · ");
+    .map(
+      (driver) =>
+        `${driver.label} ${formatDriverValue(driver)} ${driver.contribution >= 0 ? "+" : "\u2212"}${Math.abs(driver.contribution).toFixed(2)}`,
+    )
+    .join(" \u00b7 ");
   body.append(address, meta, drivers);
 
   const score = document.createElement("span");
   score.className = "rank-score";
-  score.innerHTML = `${row.score.toFixed(2)}<span>score</span>`;
+  score.textContent = row.score.toFixed(2);
+  const scoreLabel = document.createElement("span");
+  scoreLabel.textContent = "score";
+  score.append(scoreLabel);
 
   const bar = document.createElement("div");
   bar.className = "rank-bar";
@@ -402,11 +378,6 @@ function formatDriverValue(driver) {
     return driver.value >= 0.5 ? "yes" : "no";
   }
   return Number(driver.value).toLocaleString(undefined, { maximumFractionDigits: 2 });
-}
-
-function formatAmount(value) {
-  if (typeof value !== "number") return "";
-  return value.toLocaleString(undefined, { maximumFractionDigits: 2 });
 }
 
 function renderReport(report) {
@@ -938,8 +909,7 @@ function nodeLabel(item) {
   if (item.kind === "transaction") {
     return `${item.label || formatAddress(item.id)}`;
   }
-  const isExitHop = state.exitHop && String(item.id).toLowerCase() === state.exitHop;
-  if (!isExitHop && (item.risk_score || 0) < 0.5) {
+  if (!item.risk_score && !item.role) {
     return "";
   }
   if (item.role) {
@@ -976,75 +946,171 @@ function buildExportPackage(payload) {
   };
 }
 
+function buildReportHtml(payload) {
+  const report = payload.report || {};
+  const metadata = payload.metadata || {};
+  const anomalies = payload.anomalies || [];
+  const ml = payload.ml_risk || null;
+  const generated = new Date().toLocaleString();
+
+  const hopBlock = ml && ml.exit_hop
+    ? `<div class="hop">
+         <div class="hop-label">Exit hop</div>
+         <div class="hop-addr">${escapeHtml(ml.exit_hop.address)}</div>
+         <div class="hop-meta">${escapeHtml(formatAmount(ml.exit_hop.amount))} ${escapeHtml(ml.exit_hop.token_symbol)} left at block ${ml.exit_hop.block_number}</div>
+       </div>`
+    : `<p class="muted">No exit hop: every transfer out of the traced wallet landed on an exchange or a contract.</p>`;
+
+  const rankingRows = ml && ml.ranking && ml.ranking.length
+    ? ml.ranking
+        .map((row) => {
+          const why = (row.drivers || [])
+            .slice(0, 3)
+            .map(
+              (driver) =>
+                `${escapeHtml(driver.label)} ${driver.contribution >= 0 ? "+" : "&minus;"}${Math.abs(driver.contribution).toFixed(2)}`,
+            )
+            .join(" &middot; ");
+          return `<tr>
+            <td class="num">${String(row.rank).padStart(2, "0")}</td>
+            <td class="addr">${escapeHtml(row.address)}</td>
+            <td class="num">${row.score.toFixed(2)}</td>
+            <td>${escapeHtml(row.band)}</td>
+            <td class="why">${why}</td>
+          </tr>`;
+        })
+        .join("")
+    : `<tr><td colspan="5" class="muted">No ranked wallets for this case.</td></tr>`;
+
+  const metricCells = Object.entries(report.key_metrics || {})
+    .map(([key, value]) => `<div class="metric"><span>${escapeHtml(titleCase(key))}</span>${escapeHtml(String(value))}</div>`)
+    .join("");
+
+  const list = (items, fallback) =>
+    items && items.length
+      ? `<ul>${items.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`
+      : `<p class="muted">${fallback}</p>`;
+
+  const roles = (report.protocol_roles || []).map(
+    (role) =>
+      `<li><strong>${escapeHtml(titleCase(role.role))}</strong> <span class="addr">${escapeHtml(role.address)}</span> <span class="muted">${Math.round(role.confidence * 100)}%</span></li>`,
+  );
+  const findings = anomalies.map(
+    (finding) =>
+      `<li><strong>${escapeHtml(titleCase(finding.type))}</strong> <span class="muted">${escapeHtml(finding.severity)}</span> ${escapeHtml(finding.description)}</li>`,
+  );
+
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>${escapeHtml(report.title || "Investigation Report")} - Sentinel</title>
+    <style>
+      @page { size: A4; margin: 18mm 16mm; }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0; padding: 28px 32px 40px;
+        background: #faf8f4; color: #17150f;
+        font-family: "Inter", "Helvetica Neue", Arial, sans-serif;
+        font-size: 11.5px; line-height: 1.55;
+      }
+      .masthead { display: flex; justify-content: space-between; align-items: baseline;
+        border-bottom: 1px solid #17150f; padding-bottom: 10px; }
+      .masthead span { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 9px;
+        letter-spacing: 0.22em; text-transform: uppercase; color: #6f6a5f; }
+      h1 { font-family: "Iowan Old Style", Palatino, Georgia, serif; font-weight: 400;
+        font-size: 30px; letter-spacing: -0.02em; margin: 26px 0 6px; }
+      .lede { margin: 0 0 18px; color: #6f6a5f; max-width: 62ch; }
+      .meta { display: flex; flex-wrap: wrap; gap: 18px; padding: 10px 0 14px;
+        border-top: 1px solid #d6cfc1; border-bottom: 1px solid #d6cfc1;
+        font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 10px; color: #6f6a5f; }
+      .meta b { color: #17150f; font-weight: 500; }
+      h2 { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 9.5px;
+        letter-spacing: 0.22em; text-transform: uppercase; color: #6f6a5f;
+        margin: 26px 0 10px; font-weight: 500; }
+      .hop { border-left: 2px solid #b8471f; padding: 4px 0 4px 14px; margin-bottom: 16px; }
+      .hop-label { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 9px;
+        letter-spacing: 0.22em; text-transform: uppercase; color: #b8471f; }
+      .hop-addr { font-family: "Iowan Old Style", Palatino, Georgia, serif; font-size: 18px;
+        word-break: break-all; margin: 2px 0; }
+      .hop-meta { color: #6f6a5f; font-size: 10.5px; }
+      table.rank { width: 100%; border-collapse: collapse; font-size: 10.5px; }
+      table.rank th { text-align: left; font-family: ui-monospace, "SF Mono", Menlo, monospace;
+        font-size: 8.5px; letter-spacing: 0.16em; text-transform: uppercase; color: #6f6a5f;
+        font-weight: 500; padding: 0 8px 6px 0; border-bottom: 1px solid #d6cfc1; }
+      table.rank td { padding: 7px 8px 7px 0; border-bottom: 1px solid #e6e0d5; vertical-align: top; }
+      .num, .addr { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+      .addr { word-break: break-all; }
+      .why { color: #6f6a5f; }
+      .metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; background: #e6e0d5; }
+      .metric { background: #faf8f4; padding: 8px 10px; }
+      .metric span { display: block; font-family: ui-monospace, "SF Mono", Menlo, monospace;
+        font-size: 8.5px; letter-spacing: 0.16em; text-transform: uppercase; color: #6f6a5f; }
+      ul { margin: 0; padding-left: 16px; }
+      li { margin-bottom: 4px; }
+      .muted { color: #6f6a5f; }
+      .caveat { margin-top: 26px; padding-top: 10px; border-top: 1px solid #d6cfc1;
+        font-size: 9.5px; color: #6f6a5f; }
+      @media print { body { background: #fff; padding: 0; } }
+    </style>
+  </head>
+  <body>
+    <div class="masthead">
+      <span>Sentinel - crypto flow analysis</span>
+      <span>${escapeHtml(generated)}</span>
+    </div>
+    <h1>${escapeHtml(report.title || "Investigation Report")}</h1>
+    <p class="lede">${escapeHtml(report.summary || "")}</p>
+    <div class="meta">
+      <span>Chain <b>${escapeHtml(metadata.chain || "")}</b></span>
+      <span>Target <b>${escapeHtml(metadata.target || "")}</b></span>
+      <span>Blocks <b>${escapeHtml(String(metadata.from_block))} - ${escapeHtml(String(metadata.to_block))}</b></span>
+      <span>Profile <b>${escapeHtml(titleCase(String(metadata.analysis_profile || "")))}</b></span>
+    </div>
+
+    <h2>Where the money went</h2>
+    ${hopBlock}
+    <table class="rank">
+      <thead><tr><th>#</th><th>Wallet</th><th>Score</th><th>Band</th><th>Why it ranked</th></tr></thead>
+      <tbody>${rankingRows}</tbody>
+    </table>
+
+    <h2>Key metrics</h2>
+    <div class="metrics">${metricCells}</div>
+
+    <h2>Highlights</h2>
+    ${list(report.highlights, "No highlights recorded.")}
+
+    <h2>Recommended actions</h2>
+    ${list(report.recommended_actions, "No recommended actions recorded.")}
+
+    <h2>Protocol roles</h2>
+    ${roles.length ? `<ul>${roles.join("")}</ul>` : `<p class="muted">No protocol roles identified.</p>`}
+
+    <h2>Anomalies</h2>
+    ${findings.length ? `<ul>${findings.join("")}</ul>` : `<p class="muted">No anomaly findings.</p>`}
+
+    <h2>Warnings</h2>
+    ${list(metadata.warnings, "No warnings.")}
+
+    <div class="caveat">
+      Wallet scores rank suspects for triage. They are a ranking signal, not a probability, and each score
+      lists the features that produced it. Rule findings are the substantiated evidence.
+    </div>
+  </body>
+</html>`;
+}
+
 function exportPdf(payload) {
   const printWindow = window.open("", "_blank", "width=900,height=1200");
   if (!printWindow) {
     setStatus("Popup blocked", true);
     return;
   }
-  const report = payload.report || {};
-  const metadata = payload.metadata || {};
-  const anomalies = payload.anomalies || [];
-  const findingsHtml = anomalies.length
-    ? anomalies.map((finding) => `<li><strong>${escapeHtml(titleCase(finding.type))}</strong>: ${escapeHtml(finding.description)}</li>`).join("")
-    : "<li>No anomaly findings.</li>";
-  const rolesHtml = (report.protocol_roles || [])
-    .map((role) => `<li><strong>${escapeHtml(role.role)}</strong> - ${escapeHtml(role.address)} (${Math.round(role.confidence * 100)}%)</li>`)
-    .join("") || "<li>No protocol roles identified.</li>";
-  const warningsHtml = (metadata.warnings || [])
-    .map((warning) => `<li>${escapeHtml(warning)}</li>`)
-    .join("") || "<li>No warnings.</li>";
-  printWindow.document.write(`
-    <!doctype html>
-    <html>
-      <head>
-        <meta charset="utf-8" />
-        <title>${escapeHtml(report.title || "Investigation Report")}</title>
-        <style>
-          body { font-family: Arial, sans-serif; margin: 32px; color: #111; }
-          h1, h2 { margin-bottom: 8px; }
-          .meta, .section { margin-bottom: 20px; }
-          ul { padding-left: 20px; }
-          .kvs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-          .kv { border: 1px solid #ddd; padding: 8px; border-radius: 6px; }
-          .kv span { display: block; color: #666; font-size: 12px; }
-        </style>
-      </head>
-      <body>
-        <h1>${escapeHtml(report.title || "Investigation Report")}</h1>
-        <p>${escapeHtml(report.summary || "")}</p>
-        <div class="meta">
-          <div class="kvs">
-            ${Object.entries(report.key_metrics || {}).map(([key, value]) => `<div class="kv"><span>${escapeHtml(titleCase(key))}</span>${escapeHtml(String(value))}</div>`).join("")}
-          </div>
-        </div>
-        <div class="section">
-          <h2>Highlights</h2>
-          <ul>${(report.highlights || []).map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>
-        </div>
-        <div class="section">
-          <h2>Recommended Actions</h2>
-          <ul>${(report.recommended_actions || []).map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>
-        </div>
-        <div class="section">
-          <h2>Protocol Roles</h2>
-          <ul>${rolesHtml}</ul>
-        </div>
-        <div class="section">
-          <h2>Anomalies</h2>
-          <ul>${findingsHtml}</ul>
-        </div>
-        <div class="section">
-          <h2>Warnings</h2>
-          <ul>${warningsHtml}</ul>
-        </div>
-        <script>
-          window.onload = () => { window.print(); };
-        </script>
-      </body>
-    </html>
-  `);
+  printWindow.document.write(buildReportHtml(payload));
   printWindow.document.close();
+  printWindow.focus();
+  setTimeout(() => printWindow.print(), 400);
 }
 
 function formatAmount(value) {
@@ -1147,6 +1213,9 @@ function hideGraphPopup() {
 }
 
 function setStatus(text, isError = false) {
+  // The header carries no idle badge: it appears only while something is happening.
+  const show = Boolean(text) && !["Idle", "Ready"].includes(text);
+  statusPill.hidden = !show;
   statusPill.textContent = text;
   statusPill.classList.toggle("error", isError);
 }
