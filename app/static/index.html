@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="soft">
+<html lang="en" data-theme="editorial">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -22,12 +22,7 @@
         <h1>Smart Contract Flow Analyzer</h1>
       </div>
       <div class="topbar-right">
-        <div class="segmented theme-switch" id="theme-switch" role="group" aria-label="Theme">
-          <button type="button" data-theme-choice="soft" class="active">Soft</button>
-          <button type="button" data-theme-choice="editorial">Editorial</button>
-          <button type="button" data-theme-choice="dense">Dense</button>
-        </div>
-        <div class="status-pill" id="status-pill">Idle</div>
+        <div class="status-pill" id="status-pill" hidden></div>
       </div>
     </header>
 
@@ -115,6 +110,16 @@
           <div><strong>0</strong><span>Logs</span></div>
           <div><strong>0</strong><span>Findings</span></div>
         </div>
+
+        <section class="reading-guide" aria-label="How to read this">
+          <h2>How to read this</h2>
+          <ol>
+            <li><strong>Root target</strong> the wallet or contract you entered.</li>
+            <li><strong>Exit hop</strong> the first transfer out that is not an exchange or contract.</li>
+            <li><strong>Ranking</strong> wallets downstream of that hop, ordered for triage.</li>
+          </ol>
+          <p>Scores are a ranking signal, not a probability.</p>
+        </section>
       </section>
 
       <section class="workspace" aria-label="Flow graph">
