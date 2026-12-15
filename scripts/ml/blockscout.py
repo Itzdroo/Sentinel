@@ -94,6 +94,20 @@ class BlockscoutClient:
                 break
         return items, has_more
 
+    def token_holders(self, token: str, pages: int = 1, start_page: int = 1) -> list[dict]:
+        """Holders of one token, walking pages so deep pages can be sampled."""
+
+        params: dict | None = None
+        collected: list[dict] = []
+        for page in range(1, start_page + pages):
+            payload = self._get(f"/tokens/{token}/holders", params)
+            if page >= start_page:
+                collected.extend(payload.get("items") or [])
+            params = payload.get("next_page_params")
+            if not params:
+                break
+        return collected
+
     def address_info(self, address: str) -> dict:
         return self._get(f"/addresses/{address}")
 
