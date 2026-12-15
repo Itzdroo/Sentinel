@@ -249,6 +249,61 @@ class AnalysisMetadata(BaseModel):
     warnings: list[str] = Field(default_factory=list)
 
 
+class ExitHop(BaseModel):
+    """First transfer out of the traced wallet that is not infrastructure."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    address: str
+    tx_hash: str
+    block_number: int = Field(ge=0)
+    amount: float = Field(ge=0)
+    token_symbol: str
+    skipped_addresses: list[str] = Field(default_factory=list)
+
+
+class MlRiskDriver(BaseModel):
+    """One feature's push on a wallet's risk score, in log-odds."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    feature: str
+    label: str
+    value: float
+    weight: float
+    contribution: float
+    direction: Literal["raises", "lowers"]
+
+
+class MlWalletRisk(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    rank: int = Field(ge=1)
+    address: str
+    score: float = Field(ge=0.0, le=1.0)
+    band: Literal["low", "medium", "high"]
+    hops_from_exit_hop: int | None = Field(default=None, ge=1)
+    drivers: list[MlRiskDriver] = Field(default_factory=list)
+    evidence_tx_hashes: list[str] = Field(default_factory=list)
+    explanation: str
+
+
+class MlRiskAssessment(BaseModel):
+    """Model ranking for one case, led by the structural exit hop."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model_name: str
+    model_version: str
+    trained_on: str
+    feature_schema_version: str
+    decision_threshold: float = Field(ge=0.0, le=1.0)
+    exit_hop: ExitHop | None = None
+    ranking: list[MlWalletRisk] = Field(default_factory=list)
+    wallets_scored: int = Field(default=0, ge=0)
+    note: str
+
+
 class SankeyPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -258,6 +313,7 @@ class SankeyPayload(BaseModel):
     wallet_features: list[WalletFeatureVector] = Field(default_factory=list)
     report: UseCaseReport
     metadata: AnalysisMetadata
+    ml_risk: MlRiskAssessment | None = None
 
 
 class CaseCreateRequest(BaseModel):
