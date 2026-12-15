@@ -37,47 +37,42 @@ kept in the artifact only so the vector stays aligned with the app.
 - Every feature is rebuilt from the wallet's public ERC-20 transfer history (Blockscout API), so
   anyone can rerun the pipeline.
 
-## Held-out evaluation - PROVISIONAL, unvalidated
+## Held-out evaluation - first version that survives an activity control
 
-The holdout is split before any feature or hyper-parameter choice and scored once. **No figure on
-this page is trustworthy yet.** Three findings, in the order they arrived:
+The holdout is split before any feature or hyper-parameter choice and scored once.
 
-1. **The first number was an artefact.** The first fit reported 0.835 ROC AUC. Ordinary wallets were
-   sampled as block participants and their history was fetched with a page cap, so nearly every
-   negative sat at exactly 100 transfers while the scam class had a median near 25. Adding 21
-   negatives moved the figure to 0.736, which is what an artefact looks like.
-2. **Censoring removes the artefact and most of the signal.** Histories that run past the page cap are
-   now dropped from *both* classes, so neither class is "the one that got cut off". With that rule:
-   147 scam wallets and 39 ordinary wallets survive, activity spreads overlap (median log transfer
-   count 2.83 against 3.09), and holdout ROC AUC is **0.729** on 56 wallets - 44 scam, 12 ordinary.
-3. **Most of what is left may still be activity.** `scripts/ml/diagnose.py` reports the transfer count
-   on its own at 0.610 ROC AUC on the same holdout, and the full model inside activity bands averages
-   0.801 across bands that hold 12-15 wallets each. That is a hint of behaviour signal beyond
-   activity, and it is far too small a sample to call evidence.
+**How the negative class was rebuilt.** The first attempt sampled ordinary wallets from block
+transactions, which are wallets caught transacting: nearly all of them ran past the fetch page cap
+and the model learned activity level instead of behaviour. Ordinary wallets are now sampled from
+token holder lists, away from the exchange-heavy top of each list, and any history that runs past
+the page cap is dropped from **both** classes. That gives 147 scam wallets and 162 ordinary wallets,
+matched down to 135 so their activity spread matches the scam class.
 
-| Metric | Holdout, provisional | Training half |
-| --- | --- | --- |
-| Wallets | 56 | 130 |
-| ROC AUC | 0.729 | 0.856 |
-| PR AUC | 0.880 | - |
-| Precision at 25 | 0.880 | - |
-| Recall at 1% FPR | 0.091 | - |
-| Brier | 0.144 | - |
+| Metric | Holdout (84 wallets: 44 scam, 40 ordinary) |
+| --- | --- |
+| ROC AUC | 0.872 |
+| PR AUC | 0.904 |
+| Precision at 25 | 0.920 |
+| Recall at 1% FPR | 0.432 |
+| Recall at 5% FPR | 0.591 |
+| Brier | 0.140 |
 
-Precision at 25 is 0.880 against a holdout base rate of 0.786, so the lift is small. Treat the score
-as a tie-breaker, not a verdict.
+Cross-validated ROC AUC on the training half while choosing features and L2: 0.944.
+Bands: **high** at score >= 0.948, **medium** at score >= 0.856.
 
-Bands: **high** at score >= 0.992, **medium** at score >= 0.985.
+**The activity control is the point.** `scripts/ml/diagnose.py` scores the transfer count on its own
+at 0.455 ROC AUC on the same holdout, and the model inside four activity bands averages 0.868
+(0.795 / 0.848 / 0.929 / 0.900). So the separation is not activity level wearing a different name,
+which is what the two earlier versions were.
 
-### What the next version needs
+**What is still wrong with it.** The negative class is one population: wallets that hold a token. The
+strongest feature is value retained versus value moved, and a legitimate wallet that moves value
+straight through - a trader, a payment processor, a bridge user - will look like a scam wallet to
+this model. That is a false-positive risk stated plainly, not a caveat to bury. The score ranks
+wallets for a human to look at; it does not decide anything.
 
-- A negative class that is not drawn from block participants: those wallets are active by construction.
-  It needs a source of ordinary wallets that is independent of recent activity, at a size of several
-  hundred, so a holdout has enough negatives to mean anything (12 is not enough).
-- An equal fetch depth for both classes, with censoring reported per class.
-- The within-activity analysis run on a sample large enough to distinguish 0.5 from 0.7.
-
-Until then this model should not be quoted as validated, and the app's note says so.
+**Not yet done.** No external source has been used to test it (Etherscan hack tags and OFAC sanctions
+are fetched and waiting), and 40 ordinary wallets in a holdout is still a small sample.
 
 ## What this number does not say
 
