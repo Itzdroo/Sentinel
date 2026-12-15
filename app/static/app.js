@@ -1,7 +1,13 @@
 const state = {
   payload: null,
   mode: "sankey",
-  showAllNodes: false,
+  focusDepth: 2,
+  expanded: new Set(),
+  pinned: new Set(),
+  selected: null,
+  graph: null,
+  positions: null,
+  transform: null,
   legendDismissed: false,
   candidateListExpanded: false,
   selectedCandidate: null,
@@ -14,6 +20,8 @@ const form = document.querySelector("#analyze-form");
 const statusPill = document.querySelector("#status-pill");
 const submitButton = document.querySelector("#submit-button");
 const chart = document.querySelector("#chart");
+const chartFrame = document.querySelector(".chart-frame");
+const workspacePanel = document.querySelector(".workspace");
 const statsGrid = document.querySelector("#stats-grid");
 const anomalyList = document.querySelector("#anomaly-list");
 const warningList = document.querySelector("#warning-list");
@@ -100,7 +108,7 @@ modeButtons.forEach((button) => {
     state.mode = button.dataset.mode;
     modeButtons.forEach((item) => item.classList.toggle("active", item === button));
     if (state.payload) {
-      renderChart(state.payload);
+      renderChart(state.payload, { animate: true });
     }
   });
 });
@@ -166,7 +174,7 @@ cancelButton.addEventListener("click", () => {
 
 window.addEventListener("resize", debounce(() => {
   if (state.payload) {
-    renderChart(state.payload);
+    renderChart(state.payload, { animate: false });
   }
 }, 180));
 
@@ -200,8 +208,10 @@ async function fetchAnalysis() {
       throw new Error(message);
     }
     state.payload = data;
-    // Default showAllNodes to false for Incident Response profile
-    state.showAllNodes = data.metadata?.analysis_profile !== "incident_response";
+    state.expanded.clear();
+    state.pinned.clear();
+    state.selected = null;
+    state.transform = null;
     state.candidateListExpanded = false;
     exportReportButton.disabled = false;
     cancelButton.disabled = true;
@@ -231,54 +241,42 @@ function renderPayload(payload) {
   renderReport(payload.report);
   renderFindings(payload.anomalies || []);
   renderWarnings(payload.metadata?.warnings || []);
-  renderGraphBanner(payload);
   renderChart(payload);
 }
 
 function renderGraphBanner(payload) {
   const metadata = payload.metadata || {};
-  const shownNodes = metadata.visible_graph_node_count || metadata.graph_node_count || 0;
-  const fullNodes = metadata.full_graph_node_count || metadata.graph_node_count || shownNodes;
-  const hiddenNodes = Math.max(0, fullNodes - shownNodes);
-  const visibleWallets = (payload.nodes || []).filter((node) => node.kind === "wallet").length;
-  const visibleTxs = (payload.nodes || []).filter((node) => node.kind === "transaction").length;
+  const graph = state.graph;
+  const totalWallets = graph ? graph.nodes.length : 0;
+  const shownWallets = graph ? graph.nodes.filter((node) => visibleWalletIds(graph).has(node.id)).length : 0;
+  const opened = state.expanded.size;
   const timelineStart = metadata.timeline_start_at ? new Date(metadata.timeline_start_at).toLocaleString() : null;
   const timelineEnd = metadata.timeline_end_at ? new Date(metadata.timeline_end_at).toLocaleString() : null;
   graphBanner.className = "graph-banner";
   graphBanner.replaceChildren();
 
   const titleRow = document.createElement("div");
-  titleRow.style.display = "flex";
-  titleRow.style.alignItems = "center";
-  titleRow.style.justifyContent = "space-between";
+  titleRow.className = "graph-banner-head";
 
   const title = document.createElement("strong");
   title.textContent = payload.report?.title || "Graph";
 
-  // Feature 1: Filter toggle button
-  const toggleBtn = document.createElement("button");
-  toggleBtn.className = `filter-toggle-btn ${!state.showAllNodes ? "filtered" : ""}`;
-  const totalCount = payload.nodes?.length || 0;
+  const focusBtn = document.createElement("button");
+  focusBtn.type = "button";
+  focusBtn.className = "focus-control";
+  focusBtn.textContent = `Focus: root + ${state.focusDepth} hop${state.focusDepth === 1 ? "" : "s"} \u00b7 ${shownWallets} of ${totalWallets} wallets`;
+  focusBtn.title = "Click a wallet to open its neighbours. Click here to fold the graph back to the default focus.";
+  focusBtn.addEventListener("click", () => resetFocus());
 
-  const displayPayload = filterPayloadData(payload, state.showAllNodes);
-  const signalCount = displayPayload.nodes?.length || 0;
-
-  toggleBtn.innerHTML = state.showAllNodes
-    ? `<span>Show Signal Only (${signalCount})</span>`
-    : `<span>Filtered View (${signalCount}/${totalCount} nodes) — Show All</span>`;
-
-  toggleBtn.addEventListener("click", () => {
-    state.showAllNodes = !state.showAllNodes;
-    renderGraphBanner(payload);
-    renderChart(payload);
-  });
-
-  titleRow.append(title, toggleBtn);
+  titleRow.append(title, focusBtn);
 
   const summary = document.createElement("span");
-  const timelineText = timelineStart || timelineEnd ? ` Timeline: ${timelineStart || "start"} to ${timelineEnd || "end"}.` : "";
-  const viewText = `CCTV view: ${visibleWallets} wallet clues and ${visibleTxs} transaction hops.`;
-  summary.textContent = `${payload.report?.summary || "No summary available."}${timelineText} ${viewText}${hiddenNodes ? ` Hidden background nodes: ${hiddenNodes}.` : ""}`;
+  const timelineText =
+    timelineStart || timelineEnd
+      ? ` Blocks ${metadata.from_block}-${metadata.to_block}, ${timelineStart || "start"} to ${timelineEnd || "end"}.`
+      : "";
+  const openedText = opened && opened < 10 ? ` ${opened} wallet${opened === 1 ? "" : "s"} opened by hand.` : "";
+  summary.textContent = `${payload.report?.summary || "No summary available."}${timelineText} Click a wallet to open its neighbours.${openedText}`;
   graphBanner.append(titleRow, summary);
 }
 
@@ -532,289 +530,645 @@ function renderWarnings(warnings) {
   }));
 }
 
-function renderChart(rawPayload) {
-  if (!rawPayload.nodes?.length || !rawPayload.links?.length) {
+/* ------------------------------------------------------------------ graph
+ *
+ * The payload arrives as a bipartite chain: wallet -> transaction -> wallet.
+ * Drawn literally that is a row of spokes, two nodes and two edges for every
+ * transfer. buildFlowGraph() folds each transaction into a single
+ * wallet-to-wallet edge that keeps its value, its transfer count and its
+ * transaction hashes, so the picture reads as money moving between wallets.
+ *
+ * What gets drawn, and how, follows four rules:
+ *   - only the root, the exit hop, wallets carrying a rule finding and the
+ *     top five ranked wallets carry a label by default; the rest label on
+ *     hover or when selected;
+ *   - edge width and opacity track the value moved, and the path curves so
+ *     direction reads before the legend does;
+ *   - node radius tracks value, fill tracks role, and the rust accent belongs
+ *     to the exit hop alone;
+ *   - the view opens on the root and its immediate neighbours; clicking a
+ *     wallet opens its neighbours too.
+ */
+
+function graphMeta(payload) {
+  const metadata = payload.metadata || {};
+  const root = String(metadata.target || "").toLowerCase();
+  const exit = payload.ml_risk?.exit_hop?.address ? String(payload.ml_risk.exit_hop.address).toLowerCase() : null;
+  const rankedIndex = new Map();
+  (payload.ml_risk?.ranking || []).slice(0, 5).forEach((row, index) => {
+    rankedIndex.set(String(row.address || "").toLowerCase(), index + 1);
+  });
+  const findingWallets = new Set();
+  dedupeFindings(payload.anomalies || []).forEach((finding) => {
+    if (finding.node) findingWallets.add(String(finding.node).toLowerCase());
+  });
+  return { root, exit, rankedIndex, findingWallets };
+}
+
+function buildFlowGraph(payload) {
+  const meta = graphMeta(payload);
+  const rawNodes = payload.nodes || [];
+  const wallets = new Map();
+
+  rawNodes.forEach((node) => {
+    if (node.kind === "transaction") return;
+    const id = String(node.id).toLowerCase();
+    wallets.set(id, {
+      ...node,
+      id,
+      rawId: node.id,
+      flow: Math.abs(Number(node.total_in) || 0) + Math.abs(Number(node.total_out) || 0),
+    });
+  });
+
+  const edges = new Map();
+  const inbound = new Map();
+  const outbound = new Map();
+
+  const addEdge = (from, to, value, link) => {
+    if (!wallets.has(from) || !wallets.has(to) || from === to) return;
+    const key = `${from}|${to}`;
+    const amount = Math.abs(Number(value) || 0);
+    const existing = edges.get(key);
+    if (existing) {
+      existing.value += amount;
+      existing.count += 1;
+      if (link?.tx_hash) existing.txHashes.push(link.tx_hash);
+      return;
+    }
+    edges.set(key, {
+      source: from,
+      target: to,
+      value: amount,
+      count: 1,
+      txHashes: link?.tx_hash ? [link.tx_hash] : [],
+      token: link?.token || "",
+    });
+  };
+
+  (payload.links || []).forEach((link) => {
+    const source = rawNodes[link.source];
+    const target = rawNodes[link.target];
+    if (!source || !target) return;
+    const sourceIsTx = source.kind === "transaction";
+    const targetIsTx = target.kind === "transaction";
+    if (targetIsTx && !sourceIsTx) {
+      inbound.set(target.id, { wallet: String(source.id).toLowerCase(), link });
+    } else if (sourceIsTx && !targetIsTx) {
+      outbound.set(source.id, { wallet: String(target.id).toLowerCase(), link });
+    } else if (!sourceIsTx && !targetIsTx) {
+      addEdge(String(source.id).toLowerCase(), String(target.id).toLowerCase(), link.value, link);
+    }
+  });
+
+  inbound.forEach((entry, txId) => {
+    const out = outbound.get(txId);
+    if (!out) return;
+    addEdge(entry.wallet, out.wallet, out.link.value ?? entry.link.value, out.link);
+  });
+
+  const adjacency = new Map();
+  edges.forEach((edge) => {
+    if (!adjacency.has(edge.source)) adjacency.set(edge.source, new Set());
+    if (!adjacency.has(edge.target)) adjacency.set(edge.target, new Set());
+    adjacency.get(edge.source).add(edge.target);
+    adjacency.get(edge.target).add(edge.source);
+  });
+
+  const hops = new Map();
+  const parents = new Map();
+  if (wallets.has(meta.root)) {
+    hops.set(meta.root, 0);
+    const queue = [meta.root];
+    while (queue.length) {
+      const current = queue.shift();
+      const next = hops.get(current) + 1;
+      (adjacency.get(current) || []).forEach((neighbour) => {
+        if (hops.has(neighbour)) return;
+        hops.set(neighbour, next);
+        parents.set(neighbour, current);
+        queue.push(neighbour);
+      });
+    }
+  }
+  const unreached = (d3.max(Array.from(hops.values())) ?? 0) + 1;
+
+  const nodes = Array.from(wallets.values()).map((node) => ({
+    ...node,
+    hops: hops.has(node.id) ? hops.get(node.id) : unreached,
+    isRoot: node.id === meta.root,
+    isExit: Boolean(meta.exit) && node.id === meta.exit,
+    isFinding: meta.findingWallets.has(node.id),
+    rank: meta.rankedIndex.get(node.id) || null,
+  }));
+
+  return {
+    nodes,
+    edges: Array.from(edges.values()),
+    byId: new Map(nodes.map((node) => [node.id, node])),
+    adjacency,
+    parents,
+    meta,
+    payload,
+  };
+}
+
+function visibleWalletIds(graph) {
+  if (!graph) return new Set();
+  const visible = new Set();
+  graph.nodes.forEach((node) => {
+    if (node.hops <= state.focusDepth) visible.add(node.id);
+  });
+  // A finding or a ranked wallet is the reason to look at the graph, so it is
+  // always shown, together with the path that reaches it from the root.
+  graph.nodes.forEach((node) => {
+    if (!node.isFinding && !node.rank && !node.isExit) return;
+    let cursor = node.id;
+    let guard = 0;
+    while (cursor && !visible.has(cursor) && guard < 40) {
+      visible.add(cursor);
+      cursor = graph.parents.get(cursor);
+      guard += 1;
+    }
+  });
+  state.expanded.forEach((id) => {
+    if (!graph.byId.has(id)) return;
+    visible.add(id);
+    (graph.adjacency.get(id) || []).forEach((neighbour) => visible.add(neighbour));
+  });
+  state.pinned.forEach((id) => {
+    if (graph.byId.has(id)) visible.add(id);
+  });
+  if (state.selected && graph.byId.has(state.selected)) visible.add(state.selected);
+  return visible;
+}
+
+function isVenueNode(node) {
+  return (
+    node.role === "exchange_candidate" ||
+    node.role === "bridge_candidate" ||
+    node.tags?.includes("exchange_candidate") ||
+    node.tags?.includes("bridge_candidate")
+  );
+}
+
+function nodeRoleClass(node) {
+  if (node.isExit) return "role-exit";
+  if (node.isRoot) return "role-root";
+  if (node.isFinding) return "role-finding";
+  if (isVenueNode(node)) return "role-venue";
+  return "role-plain";
+}
+
+function labelsByDefault(node) {
+  return Boolean(node.isRoot || node.isExit || node.isFinding || node.rank) || node.id === state.selected;
+}
+
+function nodeLabelText(node) {
+  const address = shortAddress(node.rawId || node.id);
+  if (node.isExit) return `exit hop \u00b7 ${address}`;
+  if (node.isRoot) return `root \u00b7 ${address}`;
+  if (node.rank) return `#${node.rank} ${address}`;
+  return address;
+}
+
+function placeDefaultLabels(selection, position) {
+  // Only a handful of wallets carry a label by default, so the few that do
+  // must not stack: place the most important first and drop any that would
+  // collide with one already placed.
+  const order = (node) => {
+    if (node.isRoot) return 0;
+    if (node.isExit) return 1;
+    if (node.isFinding) return 2;
+    if (node.rank) return 3 + node.rank;
+    return 20;
+  };
+  const placed = [];
+  selection
+    .filter((node) => labelsByDefault(node))
+    .sort((a, b) => order(a) - order(b))
+    .each(function (node) {
+      const label = d3.select(this).select(".node-label");
+      const element = label.node();
+      if (!element) return;
+      const anchor = position.get(node.id);
+      const text = element.textContent || "";
+      const boxWidth = text.length * 5.7 + 4;
+      const endAnchored = anchor.x > chartSize().width - 148;
+      const left = endAnchored ? anchor.x - node.r - 7 - boxWidth : anchor.x + node.r + 7;
+      const offsets = [0, -13, 13, -26, 26];
+      for (const offset of offsets) {
+        label.attr("y", 3.5 + offset);
+        const box = { left, right: left + boxWidth, top: anchor.y - 7 + offset, bottom: anchor.y + 6 + offset };
+        const collides = placed.some(
+          (other) =>
+            box.left < other.right &&
+            box.right > other.left &&
+            box.top < other.bottom &&
+            box.bottom > other.top,
+        );
+        if (!collides) {
+          placed.push(box);
+          label.classed("is-shown", true);
+          return;
+        }
+      }
+      label.attr("y", 3.5);
+      label.classed("is-shown", false);
+    });
+}
+
+function prefersReducedMotion() {
+  return Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+}
+
+function renderChart(rawPayload, options = {}) {
+  if (!rawPayload?.nodes?.length || !rawPayload?.links?.length) {
     chart.className = "chart empty-state";
+    chart.style.height = "";
+    chart.style.minHeight = "";
     chart.textContent = "No transfer flow found";
     hideGraphPopup();
     return;
   }
 
-  const payload = filterPayloadData(rawPayload, state.showAllNodes);
+  const graph = buildFlowGraph(rawPayload);
+  state.graph = graph;
+  const visible = visibleWalletIds(graph);
+  const animate = options.animate !== false && !prefersReducedMotion();
 
   if (state.mode === "node-link") {
-    renderNodeLink(payload);
+    renderNodeLink(graph, visible, animate);
   } else {
-    renderSankey(payload);
+    renderSankey(graph, visible, animate);
   }
 
   renderLegendOverlay();
+  renderGraphBanner(rawPayload);
 }
 
-function renderSankey(payload) {
+function flowRows(nodes, width) {
+  const acrossSpan = Math.max(140, width - 34 - 86);
+  const widest = d3.max(d3.rollup(nodes, (group) => group.length, (node) => node.hops).values()) || 1;
+  const cap = Math.max(4, Math.min(12, (acrossSpan / widest) * 0.42));
+  const perRow = Math.max(1, Math.floor(acrossSpan / (2 * cap + 14)));
+  const rows = [];
+  Array.from(d3.group(nodes, (node) => node.hops).keys())
+    .sort((a, b) => a - b)
+    .forEach((hop) => {
+      const group = nodes.filter((node) => node.hops === hop);
+      for (let index = 0; index < group.length; index += perRow) {
+        rows.push(group.slice(index, index + perRow));
+      }
+    });
+  return { rows: rows.length, cap };
+}
+
+function fitChartHeight(nodes, width) {
+  const { rows, cap } = flowRows(nodes, width);
+  const wanted = 30 + Math.max(0, rows - 1) * (2 * cap + 34) + 26;
+  const height = Math.max(width < 560 ? 260 : 340, Math.min(wanted, 660));
+  chart.style.height = `${Math.round(height)}px`;
+  chart.style.minHeight = "0px";
+}
+
+function layoutFlow(nodes, width, height) {
+  // The graph column stays narrow even on a wide screen, so the flow runs top
+  // to bottom: the root sits at the top and every hop moves one band down.
+  const pad = { top: 30, right: 86, bottom: 26, left: 34 };
+  const acrossSpan = Math.max(140, width - pad.left - pad.right);
+  const alongSpan = Math.max(120, height - pad.top - pad.bottom);
+  const maxFlow = d3.max(nodes, (node) => node.flow) || 1;
+  const lanes = Array.from(new Set(nodes.map((node) => node.hops))).sort((a, b) => a - b);
+  const grouped = lanes.map((hop) =>
+    nodes.filter((node) => node.hops === hop).sort((a, b) => b.flow - a.flow),
+  );
+
+  // A busy band wraps into sub-rows, and the radius cap keeps the dots apart.
+  const widest = d3.max(grouped, (group) => group.length) || 1;
+  const cap = Math.max(3.5, Math.min(12, (acrossSpan / widest) * 0.42));
+  const radius = d3.scaleSqrt().domain([0, maxFlow]).range([3, cap]);
+  const perRow = Math.max(1, Math.floor(acrossSpan / (2 * cap + 14)));
+
+  const rows = [];
+  grouped.forEach((group) => {
+    for (let index = 0; index < group.length; index += perRow) {
+      rows.push(group.slice(index, index + perRow));
+    }
+  });
+
+  const position = new Map();
+  const rowSpan = rows.length > 1 ? alongSpan / (rows.length - 1) : 0;
+  rows.forEach((row, rowIndex) => {
+    const y = rows.length > 1 ? pad.top + rowIndex * rowSpan : pad.top + alongSpan / 2;
+    row.forEach((node, index) => {
+      const r = radius(node.flow);
+      node.r = r;
+      const x = pad.left + (acrossSpan * (index + 0.5)) / row.length;
+      position.set(node.id, { x, y, r });
+    });
+  });
+
+  return { position, rows: rows.length };
+}
+
+function linkPath(source, target) {
+  if (!source || !target) return "";
+  const dx = target.x - source.x;
+  const dy = target.y - source.y;
+  const length = Math.hypot(dx, dy) || 1;
+  const ux = dx / length;
+  const uy = dy / length;
+  const x1 = source.x + ux * (source.r + 2);
+  const y1 = source.y + uy * (source.r + 2);
+  const x2 = target.x - ux * (target.r + 3);
+  const y2 = target.y - uy * (target.r + 3);
+  if (Math.abs(y2 - y1) < 8) {
+    // Two wallets on the same band: bow the edge so it does not hide the row.
+    const bow = Math.max(26, Math.abs(x2 - x1) * 0.32);
+    return `M${x1},${y1} C${x1},${y1 + bow} ${x2},${y2 + bow} ${x2},${y2}`;
+  }
+  const mid = (y1 + y2) / 2;
+  return `M${x1},${y1} C${x1},${mid} ${x2},${mid} ${x2},${y2}`;
+}
+
+function addFlowMarker(svg) {
+  svg
+    .append("defs")
+    .append("marker")
+    .attr("id", "flow-arrow")
+    .attr("viewBox", "0 -3 6 6")
+    .attr("refX", 5.5)
+    .attr("refY", 0)
+    .attr("markerWidth", 3.2)
+    .attr("markerHeight", 3.2)
+    .attr("markerUnits", "userSpaceOnUse")
+    .attr("orient", "auto")
+    .append("path")
+    .attr("class", "flow-arrow")
+    .attr("d", "M0,-2.2 L4,0 L0,2.2 Z");
+}
+
+function renderNodeLink(graph, visible, animate) {
+  const visibleNodes = graph.nodes.filter((node) => visible.has(node.id));
+  fitChartHeight(visibleNodes, Math.max(320, Math.floor(chart.getBoundingClientRect().width || 640)));
   const { width, height } = chartSize();
   const { svg, viewport } = resetSvg(width, height);
-  const nodes = payload.nodes.map((node) => ({ ...node }));
-  const links = payload.links
-    .filter((link) => link.value > 0 && nodes[link.source] && nodes[link.target])
-    .map((link) => ({ ...link }));
+  addFlowMarker(svg);
 
-  try {
-    const layout = d3.sankey()
-      .nodeWidth(18)
-      .nodePadding(14)
-      .nodeSort(null)
-      .extent([[24, 24], [width - 24, height - 24]]);
-    const graph = layout({ nodes, links });
-    const maxValue = d3.max(graph.links, (link) => link.value) || 1;
-    const linkColor = d3.scaleSequentialLog(d3.interpolatePuBuGn).domain([Math.max(maxValue, 1e-12), 1e-12]);
+  const nodes = graph.nodes.filter((node) => visible.has(node.id));
+  const edges = graph.edges.filter((edge) => visible.has(edge.source) && visible.has(edge.target));
+  const layout = layoutFlow(nodes, width, height);
+  const position = layout.position;
+  state.positions = position;
 
-    viewport.append("g")
-      .attr("fill", "none")
-      .selectAll("path")
-      .data(graph.links)
-      .join("path")
-      .attr("class", "graph-link")
-      .attr("d", d3.sankeyLinkHorizontal())
-      .attr("stroke", (link) => linkColor(Math.max(link.value, 1e-12)))
-      .attr("stroke-width", (link) => Math.max(1.5, link.width))
-      .attr("stroke-opacity", 0.55)
-      .append("title")
-      .text((link) => linkTooltip(link));
+  const maxValue = d3.max(edges, (edge) => edge.value) || 1;
+  const widthScale = d3.scaleSqrt().domain([0, maxValue]).range([0.7, 6]);
+  const opacityScale = d3.scaleSqrt().domain([0, maxValue]).range([0.13, 0.72]);
 
-    const node = viewport.append("g")
-      .selectAll("g")
-      .data(graph.nodes)
-      .join("g")
-      .attr("class", "sankey-node");
+  const link = viewport
+    .append("g")
+    .attr("class", "graph-links")
+    .selectAll("path")
+    .data(edges, (edge) => `${edge.source}|${edge.target}`)
+    .join("path")
+    .attr("class", "graph-link")
+    .attr("stroke-width", (edge) => widthScale(edge.value))
+    .attr("stroke-opacity", (edge) => opacityScale(edge.value))
+    .attr("marker-end", "url(#flow-arrow)")
+    .attr("d", (edge) => linkPath(position.get(edge.source), position.get(edge.target)));
 
-    node.append("rect")
-      .attr("x", (item) => item.x0)
-      .attr("y", (item) => item.y0)
-      .attr("height", (item) => Math.max(1, item.y1 - item.y0))
-      .attr("width", (item) => item.x1 - item.x0)
-      .attr("rx", 3)
-      .attr("fill", (item) => nodeFill(item, payload))
-      .attr("stroke", "#1e2428")
-      .attr("stroke-opacity", 0.25)
-      .append("title")
-      .text((item) => nodeTooltip(item));
+  link.append("title").text(linkTooltip);
 
-    node.append("text")
-      .attr("class", "node-label")
-      .attr("x", (item) => item.x0 < width / 2 ? item.x1 + 8 : item.x0 - 8)
-      .attr("y", (item) => (item.y0 + item.y1) / 2)
-      .attr("dy", "0.35em")
-      .attr("text-anchor", (item) => item.x0 < width / 2 ? "start" : "end")
-      .text((item) => nodeLabel(item));
-
-    bindNodeInteractions(node, payload);
-  } catch (error) {
-    renderNodeLink(payload);
-  }
-}
-
-function renderNodeLink(payload) {
-  const { width, height } = chartSize();
-  const { viewport } = resetSvg(width, height);
-  const nodes = payload.nodes.map((node) => ({ ...node }));
-  const links = payload.links
-    .filter((link) => link.value > 0 && nodes[link.source] && nodes[link.target])
-    .map((link) => ({
-      ...link,
-      source: nodes[link.source].id,
-      target: nodes[link.target].id,
-    }));
-  const maxValue = d3.max(links, (link) => link.value) || 1;
-  const widthScale = d3.scaleSqrt().domain([0, maxValue]).range([1.5, 8.5]);
-
-  const link = viewport.append("g")
-    .attr("stroke", "#667077")
-    .attr("stroke-opacity", 0.45)
-    .selectAll("line")
-    .data(links)
-    .join("line")
-    .attr("stroke-width", (item) => widthScale(item.value));
-
-  link.append("title").text((item) => linkTooltip(item));
-
-  const node = viewport.append("g")
+  const node = viewport
+    .append("g")
+    .attr("class", "graph-nodes")
     .selectAll("g")
-    .data(nodes)
+    .data(nodes, (item) => item.id)
     .join("g")
-    .attr("class", "node-group")
-    .call(dragSimulation());
-
-  node.append("circle")
-    .attr("r", (item) => Math.max(7, Math.min(20, Math.sqrt((item.total_in || 0) + (item.total_out || 0)) + 6)))
-    .attr("fill", (item) => nodeFill(item, payload))
-    .attr("stroke", "#1e2428")
-    .attr("stroke-opacity", 0.25);
-
-  node.append("title")
-    .text((item) => nodeTooltip(item));
-
-  node.append("text")
-    .attr("class", "node-label")
-    .attr("x", 14)
-    .attr("y", 4)
-    .text((item) => nodeLabel(item));
-
-  if (state.simulation) {
-    state.simulation.stop();
-  }
-
-  const simulation = d3.forceSimulation(nodes)
-    .force("link", d3.forceLink(links).id((item) => item.id).distance(120).strength(0.35))
-    .force("charge", d3.forceManyBody().strength(-420))
-    .force("center", d3.forceCenter(width / 2, height / 2))
-    .force("collide", d3.forceCollide().radius(32))
-    .on("tick", () => {
-      link
-        .attr("x1", (item) => item.source.x)
-        .attr("y1", (item) => item.source.y)
-        .attr("x2", (item) => item.target.x)
-        .attr("y2", (item) => item.target.y);
-      node.attr("transform", (item) => `translate(${item.x},${item.y})`);
+    .attr("class", (item) => `node-group ${nodeRoleClass(item)}${item.id === state.selected ? " is-selected" : ""}`)
+    .attr("transform", (item) => {
+      const point = position.get(item.id);
+      return `translate(${point.x},${point.y})`;
     });
-  state.simulation = simulation;
 
-  bindNodeInteractions(node, payload);
+  node
+    .append("circle")
+    .attr("class", "node-dot")
+    .attr("r", (item) => item.r)
+    .attr("stroke-width", (item) => (item.isRoot ? 2 : 1.1));
 
-  function dragSimulation() {
-    function dragstarted(event, item) {
-      if (!event.active) {
-        simulation.alphaTarget(0.3).restart();
-      }
-      item.fx = item.x;
-      item.fy = item.y;
-    }
-    function dragged(event, item) {
-      item.fx = event.x;
-      item.fy = event.y;
-    }
-    function dragended(event, item) {
-      if (!event.active) {
-        simulation.alphaTarget(0);
-      }
-      item.fx = null;
-      item.fy = null;
-    }
-    return d3.drag().on("start", dragstarted).on("drag", dragged).on("end", dragended);
-  }
-}
-
-function getNodeRiskCategory(item, payload) {
-  if (item.kind === "transaction") return "transaction";
-  const targetAddress = (payload?.metadata?.target || "").toLowerCase();
-  if (item.id.toLowerCase() === targetAddress) return "root";
-
-  const isHighRisk = (item.risk_score || 0) >= 0.75 ||
-    item.tags?.includes("anomaly_path") ||
-    item.tags?.includes("peeling_chain") ||
-    item.tags?.includes("splitter_mixer") ||
-    item.tags?.includes("liquidity_drain") ||
-    item.tags?.includes("flash_loan");
-
-  if (isHighRisk) return "high";
-
-  const isExchange = item.role === "exchange_candidate" ||
-    item.role === "bridge_candidate" ||
-    item.tags?.includes("exchange_candidate") ||
-    item.tags?.includes("bridge_candidate");
-
-  if (isExchange) return "exchange";
-
-  return "standard";
-}
-
-function getNodeFillColor(category) {
-  switch (category) {
-    case "root": return "#2563eb";
-    case "high": return "#dc2626";
-    case "exchange": return "#d97706";
-    case "standard": return "#64748b";
-    case "transaction": return "#334155";
-    default: return "#64748b";
-  }
-}
-
-function nodeFill(item, payload) {
-  const category = getNodeRiskCategory(item, payload);
-  return getNodeFillColor(category);
-}
-
-function filterPayloadData(payload, showAll) {
-  if (showAll || !payload?.nodes?.length) return payload;
-
-  const targetAddress = (payload.metadata?.target || "").toLowerCase();
-  const signalNodeIds = new Set();
-
-  payload.nodes.forEach((node) => {
-    const cat = getNodeRiskCategory(node, payload);
-    if (cat === "root" || cat === "high" || cat === "exchange") {
-      signalNodeIds.add(node.id.toLowerCase());
-    }
-  });
-
-  if (!signalNodeIds.size) {
-    payload.nodes.slice(0, 10).forEach((node) => signalNodeIds.add(node.id.toLowerCase()));
-  }
-
-  const links = payload.links || [];
-  links.forEach((link) => {
-    const srcId = (typeof link.source === "object" ? link.source.id : payload.nodes[link.source]?.id || "").toLowerCase();
-    const tgtId = (typeof link.target === "object" ? link.target.id : payload.nodes[link.target]?.id || "").toLowerCase();
-    if (signalNodeIds.has(srcId) || signalNodeIds.has(tgtId)) {
-      if (srcId) signalNodeIds.add(srcId);
-      if (tgtId) signalNodeIds.add(tgtId);
-    }
-  });
-
-  const filteredNodes = payload.nodes.filter((n) => signalNodeIds.has(n.id.toLowerCase()));
-  const filteredNodeIdSet = new Set(filteredNodes.map((n) => n.id));
-  const nodeIndexMap = new Map(filteredNodes.map((n, idx) => [n.id, idx]));
-
-  const filteredLinks = links
-    .filter((link) => {
-      const srcId = typeof link.source === "object" ? link.source.id : payload.nodes[link.source]?.id;
-      const tgtId = typeof link.target === "object" ? link.target.id : payload.nodes[link.target]?.id;
-      return filteredNodeIdSet.has(srcId) && filteredNodeIdSet.has(tgtId);
+  node
+    .append("text")
+    .attr("class", (item) => `node-label${labelsByDefault(item) ? " is-shown" : ""}`)
+    .attr("x", (item) => {
+      const point = position.get(item.id);
+      return point.x > width - 148 ? -(item.r + 7) : item.r + 7;
     })
-    .map((link) => {
-      const srcId = typeof link.source === "object" ? link.source.id : payload.nodes[link.source]?.id;
-      const tgtId = typeof link.target === "object" ? link.target.id : payload.nodes[link.target]?.id;
-      return {
-        ...link,
-        source: nodeIndexMap.get(srcId),
-        target: nodeIndexMap.get(tgtId),
-      };
-    });
+    .attr("y", 3.5)
+    .attr("text-anchor", (item) => (position.get(item.id).x > width - 148 ? "end" : "start"))
+    .text(nodeLabelText);
 
-  return {
-    ...payload,
-    nodes: filteredNodes,
-    links: filteredLinks,
-  };
+  node.append("title").text(nodeTooltip);
+  placeDefaultLabels(node, position);
+
+  node.call(
+    d3
+      .drag()
+      .on("start", (event, item) => {
+        item.dragging = true;
+      })
+      .on("drag", (event, item) => {
+        const point = position.get(item.id);
+        point.x = event.x;
+        point.y = event.y;
+        d3.select(event.sourceEvent.target.parentNode).attr("transform", `translate(${point.x},${point.y})`);
+        link.attr("d", (edge) => linkPath(position.get(edge.source), position.get(edge.target)));
+      })
+      .on("end", (event, item) => {
+        item.dragging = false;
+      }),
+  );
+
+  node.on("click", (event, item) => {
+    event.stopPropagation();
+    toggleWalletFocus(item.id);
+  });
+
+  bindNodeInteractions(node, graph.payload);
+
+  if (animate) {
+    link
+      .attr("stroke-dasharray", function () {
+        const length = this.getTotalLength();
+        return `${length} ${length}`;
+      })
+      .attr("stroke-dashoffset", function () {
+        return this.getTotalLength();
+      })
+      .transition()
+      .duration(520)
+      .ease(d3.easeCubicOut)
+      .attr("stroke-dashoffset", 0)
+      .on("end", function () {
+        d3.select(this).attr("stroke-dasharray", null);
+      });
+
+    node
+      .select(".node-dot")
+      .attr("r", 0)
+      .transition()
+      .duration(420)
+      .ease(d3.easeCubicOut)
+      .attr("r", (item) => item.r);
+  }
+}
+
+function renderSankey(graph, visible, animate) {
+  chart.style.height = "";
+  chart.style.minHeight = "";
+  const { width, height } = chartSize();
+  const { svg, viewport } = resetSvg(width, height);
+
+  const nodes = graph.nodes.filter((node) => visible.has(node.id)).map((node) => ({ ...node }));
+  const index = new Map(nodes.map((node, position) => [node.id, position]));
+  const links = [];
+  graph.edges.forEach((edge) => {
+    if (!visible.has(edge.source) || !visible.has(edge.target)) return;
+    const from = graph.byId.get(edge.source);
+    const to = graph.byId.get(edge.target);
+    if (!from || !to || to.hops <= from.hops) return;
+    links.push({ ...edge, source: index.get(edge.source), target: index.get(edge.target), value: Math.max(edge.value, 1e-9) });
+  });
+
+  if (!links.length || nodes.length < 2) {
+    renderNodeLink(graph, visible, animate);
+    return;
+  }
+
+  let laid;
+  try {
+    laid = d3
+      .sankey()
+      .nodeWidth(14)
+      .nodePadding(16)
+      .nodeSort(null)
+      .extent([
+        [26, 30],
+        [width - 26, height - 26],
+      ])({ nodes, links });
+  } catch (error) {
+    renderNodeLink(graph, visible, animate);
+    return;
+  }
+
+  const maxValue = d3.max(laid.links, (link) => link.value) || 1;
+  const opacityScale = d3.scaleSqrt().domain([0, maxValue]).range([0.2, 0.85]);
+  const position = new Map();
+  laid.nodes.forEach((node) => {
+    position.set(node.id, { x: (node.x0 + node.x1) / 2, y: (node.y0 + node.y1) / 2, r: 6 });
+  });
+  state.positions = position;
+
+  const link = viewport
+    .append("g")
+    .attr("class", "graph-links")
+    .selectAll("path")
+    .data(laid.links)
+    .join("path")
+    .attr("class", "graph-link")
+    .attr("d", d3.sankeyLinkHorizontal())
+    .attr("stroke-width", (item) => Math.max(1, item.width))
+    .attr("stroke-opacity", (item) => opacityScale(item.value));
+
+  link.append("title").text(linkTooltip);
+
+  const node = viewport
+    .append("g")
+    .attr("class", "graph-nodes")
+    .selectAll("g")
+    .data(laid.nodes, (item) => item.id)
+    .join("g")
+    .attr("class", (item) => `node-group sankey ${nodeRoleClass(item)}${item.id === state.selected ? " is-selected" : ""}`);
+
+  node
+    .append("rect")
+    .attr("class", "node-bar")
+    .attr("x", (item) => item.x0)
+    .attr("y", (item) => item.y0)
+    .attr("width", (item) => item.x1 - item.x0)
+    .attr("height", (item) => Math.max(2, item.y1 - item.y0))
+    .attr("rx", 2.5);
+
+  node
+    .append("text")
+    .attr("class", (item) => `node-label${labelsByDefault(item) ? " is-shown" : ""}`)
+    .attr("x", (item) => (item.x0 < width / 2 ? item.x1 + 9 : item.x0 - 9))
+    .attr("y", (item) => (item.y0 + item.y1) / 2)
+    .attr("dy", "0.35em")
+    .attr("text-anchor", (item) => (item.x0 < width / 2 ? "start" : "end"))
+    .text(nodeLabelText);
+
+  node.append("title").text(nodeTooltip);
+  placeDefaultLabels(node, position);
+
+  node.on("click", (event, item) => {
+    event.stopPropagation();
+    toggleWalletFocus(item.id);
+  });
+
+  bindNodeInteractions(node, graph.payload);
+
+  if (animate) {
+    node
+      .select(".node-bar")
+      .attr("height", 0)
+      .transition()
+      .duration(480)
+      .ease(d3.easeCubicOut)
+      .attr("height", (item) => Math.max(2, item.y1 - item.y0));
+
+    link.attr("stroke-opacity", 0).transition().duration(520).ease(d3.easeCubicOut).attr("stroke-opacity", (item) => opacityScale(item.value));
+  }
+}
+
+function toggleWalletFocus(id) {
+  const graph = state.graph;
+  if (!graph || !graph.byId.has(id)) return;
+  if (state.selected === id && state.expanded.has(id)) {
+    state.expanded.delete(id);
+  } else {
+    state.expanded.add(id);
+  }
+  state.selected = id;
+  renderChart(state.payload, { animate: false });
+}
+
+function resetFocus() {
+  state.expanded.clear();
+  state.pinned.clear();
+  renderChart(state.payload, { animate: false });
 }
 
 function renderLegendOverlay() {
   if (state.legendDismissed) return;
 
-  const existing = chart.querySelector(".graph-legend");
+  const existing = workspacePanel.querySelector(".graph-legend");
   if (existing) existing.remove();
 
   const legend = document.createElement("div");
   legend.className = "graph-legend";
   legend.innerHTML = `
     <div class="graph-legend-title">
-      <span>Risk Legend</span>
+      <span>Legend</span>
       <button class="graph-legend-close" title="Dismiss legend">&times;</button>
     </div>
-    <div class="legend-item"><span class="legend-dot root"></span> Root Target</div>
-    <div class="legend-item"><span class="legend-dot high"></span> High Severity Finding</div>
-    <div class="legend-item"><span class="legend-dot exchange"></span> Exchange / Bridge Touchpoint</div>
-    <div class="legend-item"><span class="legend-dot standard"></span> Standard Recipient</div>
+    <div class="legend-item"><span class="legend-dot role-root"></span> Root</div>
+    <div class="legend-item"><span class="legend-dot role-exit"></span> Exit hop</div>
+    <div class="legend-item"><span class="legend-dot role-finding"></span> Rule finding</div>
+    <div class="legend-item"><span class="legend-dot role-venue"></span> Exchange / bridge</div>
+    <div class="legend-item"><span class="legend-dot role-plain"></span> Wallet</div>
+    <div class="legend-item legend-line"><span></span> width and opacity = value moved</div>
   `;
 
   legend.querySelector(".graph-legend-close").addEventListener("click", () => {
@@ -822,56 +1176,25 @@ function renderLegendOverlay() {
     legend.remove();
   });
 
-  chart.append(legend);
+  workspacePanel.append(legend);
 }
 
 function highlightAndCenterNode(address) {
-  if (!state.svg || !address) return;
-  const targetLower = address.toLowerCase();
+  const id = String(address || "").toLowerCase();
+  if (!state.graph || !state.graph.byId.has(id)) return;
+  state.selected = id;
+  state.pinned.add(id);
+  state.expanded.add(id);
+  renderChart(state.payload, { animate: false });
 
-  state.svg.selectAll(".pulsing-ring").remove();
-
-  if (state.mode === "node-link") {
-    const nodeSelection = state.svg.selectAll("g.node-group");
-    let targetData = null;
-
-    nodeSelection.each(function (d) {
-      if (d && d.id && d.id.toLowerCase() === targetLower) {
-        targetData = d;
-        const group = d3.select(this);
-        group.append("circle")
-          .attr("class", "pulsing-ring")
-          .attr("cx", 0)
-          .attr("cy", 0)
-          .attr("r", 12);
-      }
-    });
-
-    if (targetData && state.zoom && (targetData.x !== undefined)) {
-      const { width, height } = chartSize();
-      const scale = 1.5;
-      const transform = d3.zoomIdentity
-        .translate(width / 2 - targetData.x * scale, height / 2 - targetData.y * scale)
-        .scale(scale);
-      state.svg.transition().duration(600).call(state.zoom.transform, transform);
-    }
-  } else {
-    const nodeSelection = state.svg.selectAll("g.sankey-node");
-    nodeSelection.each(function (d) {
-      if (d && d.id && d.id.toLowerCase() === targetLower) {
-        const group = d3.select(this);
-        const rect = group.select("rect");
-        if (!rect.empty()) {
-          rect.transition().duration(200)
-            .attr("stroke", "#dc2626")
-            .attr("stroke-width", 3)
-            .transition().duration(2000)
-            .attr("stroke", "#1e2428")
-            .attr("stroke-width", 1);
-        }
-      }
-    });
-  }
+  const point = state.positions?.get(id);
+  if (!point || !state.svg || !state.zoom) return;
+  const { width, height } = chartSize();
+  const scale = Math.max(1, state.transform?.k || 1);
+  const transform = d3.zoomIdentity
+    .translate(width / 2 - point.x * scale, height / 2 - point.y * scale)
+    .scale(scale);
+  state.svg.transition().duration(420).call(state.zoom.transform, transform);
 }
 
 function resetSvg(width, height) {
@@ -882,15 +1205,23 @@ function resetSvg(width, height) {
     state.simulation.stop();
     state.simulation = null;
   }
-  const svg = d3.select(chart)
+  const svg = d3
+    .select(chart)
     .append("svg")
     .attr("viewBox", [0, 0, width, height])
     .attr("role", "img");
   const viewport = svg.append("g");
-  const zoom = d3.zoom()
-    .scaleExtent([0.25, 5])
-    .on("zoom", (event) => viewport.attr("transform", event.transform));
+  const zoom = d3
+    .zoom()
+    .scaleExtent([0.4, 4])
+    .on("zoom", (event) => {
+      viewport.attr("transform", event.transform);
+      state.transform = event.transform;
+    });
   svg.call(zoom);
+  if (state.transform) {
+    svg.call(zoom.transform, state.transform);
+  }
   state.svg = svg;
   state.zoom = zoom;
   return { svg, viewport };
@@ -899,14 +1230,15 @@ function resetSvg(width, height) {
 function chartSize() {
   const rect = chart.getBoundingClientRect();
   return {
-    width: Math.max(640, Math.floor(rect.width || 640)),
-    height: Math.max(420, Math.floor(rect.height || 420)),
+    width: Math.max(320, Math.floor(rect.width || 640)),
+    height: Math.max(320, Math.floor(rect.height || 420)),
   };
 }
 
-function linkTooltip(link) {
-  const tx = link.tx_hashes?.length ? link.tx_hashes.slice(0, 5).join("\n") : link.tx_hash;
-  return `${link.token} ${formatAmount(link.value)}\nTransfers: ${link.transfer_count}\n${tx}`;
+function linkTooltip(edge) {
+  const tx = edge.txHashes?.length ? edge.txHashes.slice(0, 5).join("\n") : "";
+  const token = edge.token ? `${edge.token} ` : "";
+  return `${token}${formatAmount(edge.value)}\nTransfers: ${edge.count}${tx ? `\n${tx}` : ""}`;
 }
 
 function nodeTooltip(item) {
@@ -914,20 +1246,7 @@ function nodeTooltip(item) {
   const risk = item.risk_score ? `\nRisk: ${Math.round(item.risk_score * 100)}%` : "";
   const subtitle = item.subtitle ? `\n${item.subtitle}` : "";
   const hint = item.report_hint ? `\n${item.report_hint}` : "";
-  return `${item.id}${subtitle}\nIn: ${formatAmount(item.total_in)}\nOut: ${formatAmount(item.total_out)}${role}${risk}${hint}`;
-}
-
-function nodeLabel(item) {
-  if (item.kind === "transaction") {
-    return `${item.label || formatAddress(item.id)}`;
-  }
-  if (!item.risk_score && !item.role) {
-    return "";
-  }
-  if (item.role) {
-    return `${formatAddress(item.id)} [${roleShort(item.role)}]`;
-  }
-  return formatAddress(item.id);
+  return `${item.rawId || item.id}${subtitle}\nIn: ${formatAmount(item.total_in)}\nOut: ${formatAmount(item.total_out)}${role}${risk}${hint}`;
 }
 
 function downloadJson(value, fileName) {
@@ -1201,6 +1520,7 @@ function showGraphPopup(event, item, payload) {
     <div class="popup-meta">Type: ${escapeHtml(item.kind || "wallet")}</div>
     <div class="popup-meta">Report: ${escapeHtml(report.title || "Investigation")}</div>
     <div class="popup-meta">Mode: ${escapeHtml(titleCase(metadata.analysis_profile || ""))}</div>
+    <div class="popup-hint">Click to open its neighbours</div>
   `;
   moveGraphPopup(event, item);
 }
@@ -1209,10 +1529,10 @@ function moveGraphPopup(event) {
   if (!graphPopup) {
     return;
   }
-  const bounds = chart.getBoundingClientRect();
+  const bounds = chartFrame.getBoundingClientRect();
   const popupWidth = 260;
   const popupHeight = 200;
-  const [xPoint, yPoint] = d3.pointer(event, chart);
+  const [xPoint, yPoint] = d3.pointer(event, chartFrame);
   const x = Math.min(bounds.width - popupWidth - 12, Math.max(12, xPoint + 16));
   const y = Math.min(bounds.height - popupHeight - 12, Math.max(12, yPoint + 16));
   graphPopup.style.left = `${x}px`;
@@ -1246,4 +1566,4 @@ function debounce(callback, delay) {
     window.clearTimeout(timeoutId);
     timeoutId = window.setTimeout(() => callback(...args), delay);
   };
-}
+    }
