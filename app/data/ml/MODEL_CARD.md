@@ -74,6 +74,30 @@ wallets for a human to look at; it does not decide anything.
 **Not yet done.** No external source has been used to test it (Etherscan hack tags and OFAC sanctions
 are fetched and waiting), and 40 ordinary wallets in a holdout is still a small sample.
 
+## External validation: two sources the model never saw
+
+`scripts/ml/evaluate.py` scores the shipped artifact on label sets that were never in training and
+that were produced by other processes entirely. This is the test a claim has to survive, because a
+model can separate its own holdout and still know nothing transferable.
+
+| Set | Wallets | Mean score | Share in high band | Share in medium band |
+| --- | --- | --- | --- | --- |
+| Holdout scam wallets | 44 | 0.753 | 0.432 | 0.591 |
+| Holdout ordinary wallets | 40 | 0.253 | 0.025 | 0.050 |
+| Etherscan "Hack Alert" tags | 78 | 0.772 | 0.282 | 0.500 |
+| OFAC sanctioned addresses | 61 | 0.576 | 0.230 | 0.344 |
+
+Read against the ordinary-wallet column, the model puts Etherscan's hack-tagged wallets in its high
+band about eleven times as often as it puts ordinary wallets there, and OFAC-sanctioned addresses
+about nine times as often. Neither list was used in training, and sanctions are labelled by a
+government process rather than by a scam detector, so the behaviour it learned is not specific to one
+provider's definition of a scam.
+
+The two external sets score below the model's own scam class (0.28 and 0.23 against 0.43). That is
+what transfer looks like: the lists overlap but are not the same thing, and Etherscan does not say
+whether a hack-tagged address is the attacker, an intermediary or a loss address. A model that scored
+them as high as its training positives would be suspicious, not impressive.
+
 ## What this number does not say
 
 - **The negative class is assumed benign, not verified.** An ordinary wallet sampled from a
