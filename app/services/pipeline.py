@@ -156,6 +156,7 @@ class FlowAnalyzer:
             decoded_events,
             anomalies,
             target=request.target,
+            profile=request.analysis_profile,
             exchange_addresses=self.exchange_registry.addresses(request.chain),
             protocol_addresses={
                 role.address
