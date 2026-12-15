@@ -53,6 +53,7 @@ class MlRiskEngine:
         findings: list[AnomalyFinding],
         *,
         target: str,
+        profile: str = "incident_response",
         exchange_addresses: frozenset[str] = frozenset(),
         protocol_addresses: frozenset[str] = frozenset(),
         narrow_block_window: int = 2,
@@ -76,17 +77,23 @@ class MlRiskEngine:
             set(exchange_addresses)
             | set(protocol_addresses)
             | {event.contract_address.lower() for event in events}
-            | {target.lower()}
             | ({exit_hop.address.lower()} if exit_hop else set())
         )
+        if profile == "incident_response":
+            # The root is the victim in incident response: reported as the case
+            # target, never scored as a suspect. Audit profiles review it.
+            excluded.add(target.lower())
         node_lookup = _lowercase_nodes(graph)
+        # Incident response walks down from the exit hop; the audit profiles
+        # review the whole traced graph, so every wallet is eligible there.
+        downstream_only = exit_hop is not None and profile == "incident_response"
 
         scored: list[tuple[float, str, list[Driver], int | None, list[str]]] = []
         for address, profile in profiles.items():
             if address in excluded:
                 continue
-            hops = _hops_from(graph, node_lookup, exit_hop.address, address) if exit_hop else None
-            if exit_hop is not None and hops is None:
+            hops = _hops_from(graph, node_lookup, exit_hop.address, address) if downstream_only else None
+            if downstream_only and hops is None:
                 continue
             score, drivers = self.model.score(profile.features)
             scored.append((score, address, drivers, hops, profile.tx_hashes))
