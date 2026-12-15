@@ -69,7 +69,8 @@ Bands: **high** at score >= 0.878 (the 1% false-positive point on the holdout),
   Read it as relative risk and use the bands, which are set from the holdout distribution.
 - **The training view is a wallet's own history; a case is a short window.** Features are ratios
   and log counts, which keeps them comparable, but a five-block case window is not a 100-transfer
-  history. The windowed check in `scripts/ml/evaluate.py` exists for exactly this reason.
+  history. Before these scores are used to compare wallets across cases, the features need
+  recomputing inside a short block window and the ranking re-checked there.
 - **No Sentinel case has ever been used for training.** There are no solved cases yet. When there
   are, they get a separate evaluation, not a silent retrain.
 
