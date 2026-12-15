@@ -94,12 +94,80 @@ def select_features(Z: np.ndarray, y: np.ndarray) -> tuple[list[int], dict]:
     return chosen, trace
 
 
+def activity_matched(negatives: list[dict], positives: list[dict], *, bins: int = 5, seed: int = 5) -> list[dict]:
+    """Pick negatives whose activity spread matches the positives.
+
+    The first negative sample came from block participants, which skews to
+    active traders. If scam wallets are on average quieter than that, a model
+    can score well by learning "dormant" and never learn anything about scam
+    behaviour. Matching the activity distribution removes that shortcut, so a
+    surviving AUC is evidence about behaviour rather than about how often a
+    wallet transacts.
+    """
+
+    import random as _random
+
+    if not negatives or not positives:
+        return negatives
+    edges = sorted(float(row["features"]["activity_volume"]) for row in positives)
+    cuts = [edges[min(len(edges) - 1, int(len(edges) * index / bins))] for index in range(bins)]
+    cuts[-1] = float("inf")
+    wanted: dict[int, int] = {}
+    for row in positives:
+        value = float(row["features"]["activity_volume"])
+        bucket = next(index for index in range(bins) if value <= cuts[index])
+        wanted[bucket] = wanted.get(bucket, 0) + 1
+
+    buckets: dict[int, list[dict]] = {index: [] for index in range(bins)}
+    for row in negatives:
+        value = float(row["features"]["activity_volume"])
+        bucket = next((index for index in range(bins) if value <= cuts[index]), bins - 1)
+        buckets[bucket].append(row)
+
+    rng = _random.Random(seed)
+    chosen: list[dict] = []
+    for bucket, count in wanted.items():
+        pool = buckets.get(bucket, [])
+        rng.shuffle(pool)
+        chosen.extend(pool[:count])
+    return chosen
+
+
+def describe_activity(rows: list[dict], label: str) -> None:
+    values = sorted(float(row["features"]["activity_volume"]) for row in rows)
+    if not values:
+        print(f"{label}: none")
+        return
+    def quantile(q: float) -> float:
+        return round(values[min(len(values) - 1, int(q * (len(values) - 1)))], 2)
+    print(f"{label}: n={len(values)} p10={quantile(0.1)} median={quantile(0.5)} p90={quantile(0.9)}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--out-dir", default=str(MODEL_DIR))
+    parser.add_argument(
+        "--match-activity",
+        action="store_true",
+        help="sample negatives so their transfer-count spread matches the positives",
+    )
     args = parser.parse_args()
 
-    rows = load_rows([BUILD_DIR / "positives.jsonl", BUILD_DIR / "negatives.jsonl"])
+    positives = load_rows([BUILD_DIR / "positives.jsonl"])
+    negatives = load_rows([BUILD_DIR / "negatives.jsonl"])
+    # A wallet whose history ran past the page cap is censored: what it looks
+    # like is the fetch depth, not the wallet. Both classes are held to the
+    # same rule, so neither class is "the one that got cut off".
+    before = (len(positives), len(negatives))
+    positives = [row for row in positives if not row.get("censored")]
+    negatives = [row for row in negatives if not row.get("censored")]
+    print(f"uncensored: {len(positives)}/{before[0]} positives, {len(negatives)}/{before[1]} negatives")
+    describe_activity(positives, "positives")
+    describe_activity(negatives, "negatives (raw)")
+    if args.match_activity:
+        negatives = activity_matched(negatives, positives)
+        describe_activity(negatives, "negatives (matched)")
+    rows = positives + negatives
     if len(rows) < 80:
         raise SystemExit(f"need at least 80 labelled wallets, have {len(rows)}")
     rows.sort(key=lambda row: row["address"])
