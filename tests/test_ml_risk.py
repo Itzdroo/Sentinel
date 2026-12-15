@@ -108,7 +108,9 @@ def test_engine_ranks_wallets_downstream_of_the_exit_hop() -> None:
     assert assessment.exit_hop is not None
     assert assessment.exit_hop.address == HOP
     ranked = [row.address for row in assessment.ranking]
-    assert ranked[0] == HOP.lower()
+    # The exit hop is reported once, at the top of the assessment, not ranked again.
+    assert HOP.lower() not in ranked
+    assert ranked[0] == LEAF_A.lower()
     assert VICTIM not in ranked
     assert EXCHANGE.lower() not in ranked
     assert TOKEN.lower() not in ranked
