@@ -154,7 +154,9 @@ def main() -> None:
     args = parser.parse_args()
 
     positives = load_rows([BUILD_DIR / "positives.jsonl"])
-    negatives = load_rows([BUILD_DIR / "negatives.jsonl"])
+    negatives = load_rows(
+        [BUILD_DIR / "negatives.jsonl", BUILD_DIR / "negatives-holders.jsonl"]
+    )
     # A wallet whose history ran past the page cap is censored: what it looks
     # like is the fetch depth, not the wallet. Both classes are held to the
     # same rule, so neither class is "the one that got cut off".
