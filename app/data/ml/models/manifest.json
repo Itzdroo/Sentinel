@@ -5,14 +5,20 @@
       "file": "risk_model-0.2.0.json",
       "trained_at": "2026-12-15",
       "feature_schema_version": "sentinel.ml.v2",
-      "dataset_hash": "dcdae0f88e9bb65c",
-      "holdout_roc_auc": 0.784,
-      "holdout_pr_auc": 0.8707,
+      "dataset_hash": "61f1dd03e7099f0d",
+      "holdout_roc_auc": 0.7292,
+      "holdout_pr_auc": 0.8802,
       "features": [
-        "activity_volume",
-        "burst_ratio"
+        "burst_ratio",
+        "roundtrip_ratio",
+        "active_span",
+        "same_block_ratio",
+        "counterparty_breadth",
+        "token_breadth"
       ],
-      "provisional": true
+      "provisional": true,
+      "negatives": 39,
+      "censored_policy": "histories past the page cap are dropped from both classes"
     }
   ]
 }
