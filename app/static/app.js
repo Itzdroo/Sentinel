@@ -733,17 +733,44 @@ function nodeLabelText(node) {
 }
 
 function placeDefaultLabels(selection, position) {
-  // Only a handful of wallets carry a label by default, so the few that do
-  // must not stack. Labels are placed in priority order and any that would
-  // land on one already placed are dropped rather than drawn over it.
+  // Root, exit hop and the top-ranked wallet are the three annotations the
+  // canvas cannot do without: they are placed first and are never dropped,
+  // they only move to a free offset. Everything else is dropped rather than
+  // drawn over a label or a wallet.
   const order = (node) => {
     if (node.isRoot) return 0;
     if (node.isExit) return 1;
-    if (node.isFinding) return 2;
-    if (node.rank) return 3 + node.rank;
+    if (node.rank) return 1 + node.rank;
+    if (node.isFinding) return 10;
     return 20;
   };
+  const mandatory = (node) => Boolean(node.isRoot || node.isExit || node.rank === 1);
   const placed = [];
+  const discs = Array.from(position.entries());
+
+  const boxFor = (node, side, offset) => {
+    const anchor = position.get(node.id);
+    const text = node.labelText || "";
+    const width = text.length * 5.7;
+    const left = side === "end" ? anchor.x - node.r - 7 - width : anchor.x + node.r + 7;
+    return { left, right: left + width, top: anchor.y - 8 + offset, bottom: anchor.y + 7 + offset };
+  };
+  const frame = chartSize().width;
+  const free = (box, node) =>
+    box.left > 2 &&
+    box.right < frame - 2 &&
+    !placed.some(
+      (other) => box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top,
+    ) &&
+    !discs.some(
+      ([id, point]) =>
+        id !== node.id &&
+        box.left < point.x + point.r + 2 &&
+        box.right > point.x - point.r - 2 &&
+        box.top < point.y + point.r + 2 &&
+        box.bottom > point.y - point.r - 2,
+    );
+
   selection
     .filter((node) => labelsByDefault(node))
     .sort((a, b) => order(a) - order(b))
@@ -754,29 +781,36 @@ function placeDefaultLabels(selection, position) {
         label.classed("is-shown", false);
         return;
       }
-      const text = label.text() || "";
-      const width = text.length * 5.7;
-      const endAnchored = anchor.x > chartSize().width - 150;
-      const left = endAnchored ? anchor.x - node.r - 7 - width : anchor.x + node.r + 7;
-      const box = { left, right: left + width, top: anchor.y - 8, bottom: anchor.y + 7 };
-      const collides =
-        placed.some(
-          (other) =>
-            box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top,
-        ) ||
-        Array.from(position.entries()).some(
-          ([id, point]) =>
-            id !== node.id &&
-            box.left < point.x + point.r + 2 &&
-            box.right > point.x - point.r - 2 &&
-            box.top < point.y + point.r + 2 &&
-            box.bottom > point.y - point.r - 2,
-        );
-      if (collides) {
+      node.labelText = label.text() || "";
+      const sides = anchor.x > chartSize().width - 150 ? ["end", "start"] : ["start", "end"];
+      const offsets = [0, -13, 13, -26, 26];
+      let chosen = null;
+      for (const side of sides) {
+        for (const offset of offsets) {
+          const box = boxFor(node, side, offset);
+          if (free(box, node)) {
+            chosen = { side, offset, box };
+            break;
+          }
+        }
+        if (chosen) break;
+      }
+      if (!chosen && mandatory(node)) {
+        const side = sides[0];
+        chosen = { side, offset: 0, box: boxFor(node, side, 0) };
+      }
+      if (!chosen) {
         label.classed("is-shown", false);
         return;
       }
-      placed.push(box);
+      label
+        .attr("text-anchor", chosen.side)
+        .attr("x", (item) => {
+          const point = position.get(item.id);
+          return chosen.side === "end" ? -(item.r + 7) : item.r + 7;
+        })
+        .attr("y", 3.5 + chosen.offset);
+      placed.push(chosen.box);
       label.classed("is-shown", true);
     });
 }
