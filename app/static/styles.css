@@ -130,7 +130,7 @@ html[data-theme="dense"] .brand h1 {
 .app-shell {
   display: grid;
   grid-template-columns: 330px minmax(0, 1fr) 430px;
-  align-items: start;
+  align-items: stretch;
   gap: var(--gap);
   padding: 0 28px 40px;
 }
@@ -149,6 +149,10 @@ html[data-theme="dense"] .app-shell {
 .workspace,
 .side-panel {
   min-width: 0;
+}
+
+.query-panel {
+  align-self: stretch;
 }
 
 .query-panel {
@@ -376,4 +380,40 @@ html[data-theme="editorial"] #cancel-button {
 
 html[data-theme="dense"] .stats-grid strong {
   font-size: 14px;
+}
+
+.reading-guide {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.reading-guide h2 {
+  margin: 0 0 10px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: var(--label-spacing);
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.reading-guide ol {
+  margin: 0;
+  padding: 0 0 0 16px;
+  display: grid;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.reading-guide li strong {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.reading-guide p {
+  margin: 10px 0 0;
+  font-size: 10.5px;
+  color: var(--muted);
 }
