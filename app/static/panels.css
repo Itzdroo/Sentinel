@@ -102,7 +102,8 @@ html[data-theme="editorial"] .toolbar-actions button {
 
 .chart {
   position: relative;
-  min-height: 520px;
+  flex: 1 1 auto;
+  min-height: 660px;
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: 0 0 var(--radius-lg) var(--radius-lg);
@@ -214,13 +215,26 @@ html[data-theme="editorial"] .graph-banner strong {
   padding: 18px;
 }
 
+html[data-theme="editorial"] .side-panel {
+  gap: 0;
+}
+
 html[data-theme="editorial"] .side-panel section {
   background: transparent;
   border: 0;
   border-top: 1px solid var(--line);
   border-radius: 0;
   box-shadow: none;
-  padding: 18px 0 0;
+  padding: 16px 0 16px;
+}
+
+html[data-theme="editorial"] .side-panel section:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+html[data-theme="editorial"] .side-panel section:last-child {
+  padding-bottom: 0;
 }
 
 html[data-theme="dense"] .side-panel section {
@@ -541,7 +555,8 @@ html[data-theme="editorial"] .rank-row {
 }
 
 @media (max-width: 1180px) {
-  .app-shell {
+  .app-shell,
+  html[data-theme="editorial"] .app-shell {
     grid-template-columns: 1fr;
     padding: 0 18px 28px;
   }
@@ -549,4 +564,38 @@ html[data-theme="editorial"] .rank-row {
   .chart {
     border-radius: var(--radius);
   }
+}
+
+@media (max-width: 720px) {
+  body { font-size: 14px; }
+
+  .topbar { padding: 18px 16px 14px; }
+  html[data-theme="editorial"] .topbar { padding: 22px 16px 16px; }
+  html[data-theme="editorial"] .brand h1 { font-size: 27px; }
+
+  .app-shell,
+  html[data-theme="editorial"] .app-shell {
+    grid-template-columns: 1fr;
+    gap: 16px;
+    padding: 0 16px 36px;
+  }
+
+  .query-panel { padding: 16px; position: static; }
+  html[data-theme="editorial"] .query-panel { padding: 0; }
+
+  .feature-card span { font-size: 11px; }
+  .field-grid { grid-template-columns: 1fr; }
+  .chart { min-height: 340px; }
+  .graph-banner { padding: 12px 12px; }
+  html[data-theme="editorial"] .graph-banner strong { font-size: 17px; }
+  .node-label { font-size: 8px; stroke-width: 2px; }
+  .graph-legend { gap: 10px; font-size: 9.5px; padding: 8px 12px; }
+
+  .side-panel { gap: 0; }
+  .rank-row { grid-template-columns: 20px minmax(0, 1fr) 44px; gap: 8px; padding: 10px 0; }
+  .rank-drivers { font-size: 10px; }
+  .exit-hop code { font-size: 15px; }
+
+  .toolbar { flex-wrap: wrap; gap: 8px; }
+  .toolbar-actions { width: 100%; justify-content: flex-start; }
 }
