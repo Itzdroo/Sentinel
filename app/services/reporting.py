@@ -23,8 +23,9 @@ class UseCaseReportBuilder:
         anomalies: list[AnomalyFinding],
         *,
         profile: AnalysisProfile,
+        root_target: str | None = None,
     ) -> UseCaseReport:
-        protocol_roles = self.detect_protocol_roles(graph, events)
+        protocol_roles = self.detect_protocol_roles(graph, events, root_target=root_target)
         self.annotate_graph(graph, protocol_roles, anomalies)
 
         if profile == "defi_audit":
@@ -33,7 +34,18 @@ class UseCaseReportBuilder:
             return self._compliance_report(graph, events, anomalies, protocol_roles)
         return self._incident_response_report(graph, events, anomalies, protocol_roles)
 
-    def detect_protocol_roles(self, graph: nx.DiGraph, events: list[DecodedTransferEvent]) -> list[ProtocolRoleFinding]:
+    def detect_protocol_roles(
+        self,
+        graph: nx.DiGraph,
+        events: list[DecodedTransferEvent],
+        *,
+        root_target: str | None = None,
+    ) -> list[ProtocolRoleFinding]:
+        """Classify wallets by structural role.
+
+        The traced address itself is skipped: it is the subject of the case, and
+        labelling the victim wallet a "dispersal hub" would read as accusing it.
+        """
         tokens_by_node: dict[str, set[str]] = defaultdict(set)
         blocks_by_node: dict[str, set[int]] = defaultdict(set)
         txs_by_node: dict[str, set[str]] = defaultdict(set)
@@ -45,7 +57,10 @@ class UseCaseReportBuilder:
                 txs_by_node[address].add(event.tx_hash)
 
         roles: list[ProtocolRoleFinding] = []
+        root_key = root_target.lower() if root_target else None
         for node in graph.nodes:
+            if root_key is not None and str(node).lower() == root_key:
+                continue
             in_degree = graph.in_degree(node)
             out_degree = graph.out_degree(node)
             total_in = float(graph.nodes[node].get("total_in", 0.0))
@@ -224,7 +239,12 @@ class UseCaseReportBuilder:
             narrative,
         ]
         if blocks:
-            highlights.append(f"Transfer activity spans blocks {min(blocks)} through {max(blocks)}.")
+            first_block, last_block = min(blocks), max(blocks)
+            highlights.append(
+                f"Activity confined to block {first_block}."
+                if first_block == last_block
+                else f"Transfer activity spans blocks {first_block} through {last_block}."
+            )
         if exchange_roles:
             highlights.append(f"{len(exchange_roles)} exchange candidate wallets detected in the response path.")
         if bridge_roles:
@@ -311,11 +331,16 @@ class UseCaseReportBuilder:
 
         first_block = min(event.block_number for event in events)
         last_block = max(event.block_number for event in events)
+        window = (
+            f"within block {first_block}"
+            if first_block == last_block
+            else f"from block {first_block} to {last_block}"
+        )
         suspicious_nodes = {finding.node for finding in anomalies if finding.node}
         if suspicious_nodes:
             primary = sorted(suspicious_nodes)[0]
             return (
-                f"Reconstructed {focus} from block {first_block} to {last_block}, "
+                f"Reconstructed {focus} {window}, "
                 f"anchoring the trail around {primary} and the surrounding anomaly path."
             )
         root = max(
@@ -430,4 +455,3 @@ class UseCaseReportBuilder:
             )
 
         return results
-
