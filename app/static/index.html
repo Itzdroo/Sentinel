@@ -120,6 +120,7 @@
             <li><strong>Root target</strong> the wallet or contract you entered.</li>
             <li><strong>Exit hop</strong> the first transfer out that is not an exchange or contract.</li>
             <li><strong>Ranking</strong> wallets downstream of that hop, ordered for triage.</li>
+            <li><strong>Focus</strong> the graph opens on the root and its neighbours; click a wallet to open its own.</li>
           </ol>
           <p>Scores are a ranking signal, not a probability.</p>
         </section>
@@ -140,8 +141,9 @@
             <button type="button" id="reset-zoom">Reset View</button>
           </div>
         </div>
-        <div id="chart" class="chart empty-state">
-          <div id="graph-banner" class="graph-banner">Awaiting analysis</div>
+        <div id="graph-banner" class="graph-banner">Awaiting analysis</div>
+        <div class="chart-frame">
+          <div id="chart" class="chart empty-state"></div>
           <div id="graph-popup" class="graph-popup hidden" aria-live="polite"></div>
         </div>
       </section>
