@@ -226,6 +226,20 @@ html[data-theme="dense"] .query-panel {
   display: none;
 }
 
+.profile-tag {
+  margin-top: 4px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-style: normal;
+  letter-spacing: var(--label-spacing);
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.feature-card.active .profile-tag {
+  color: var(--accent);
+}
+
 .feature-card.active {
   background: var(--ink);
   color: #0a0a0a;
