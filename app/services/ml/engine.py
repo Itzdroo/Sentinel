@@ -77,6 +77,7 @@ class MlRiskEngine:
             | set(protocol_addresses)
             | {event.contract_address.lower() for event in events}
             | {target.lower()}
+            | ({exit_hop.address.lower()} if exit_hop else set())
         )
         node_lookup = _lowercase_nodes(graph)
 
