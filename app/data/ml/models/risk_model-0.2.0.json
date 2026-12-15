@@ -1,0 +1,143 @@
+{
+  "name": "sentinel-ml-risk",
+  "version": "0.2.0",
+  "trained_at": "2026-12-15",
+  "feature_schema_version": "sentinel.ml.v2",
+  "decision_threshold": 0.877987,
+  "intercept": 0.935511,
+  "bands": {
+    "high": 0.877987,
+    "medium": 0.867309
+  },
+  "trained_on": "196 wallets from the ScamSniffer public scam/phishing address blacklist against 99 ordinary externally owned wallets sampled from Ethereum blocks inside those scam wallets' own active periods, with public transfer histories read from the Blockscout API.",
+  "caveat": "Score is a probability fitted on a sampled 1:1 scam-versus-ordinary class balance, not on real case prevalence: read it as relative risk, and read the band against the model card's holdout figures before calling a wallet high risk.",
+  "features": [
+    {
+      "name": "out_in_ratio",
+      "label": "value out vs value in",
+      "mean": 1.384634,
+      "scale": 2.319653,
+      "weight": 0.0
+    },
+    {
+      "name": "counterparty_breadth",
+      "label": "unique counterparties",
+      "mean": 3.065382,
+      "scale": 0.927536,
+      "weight": 0.0
+    },
+    {
+      "name": "max_fanout",
+      "label": "recipients inside a short window",
+      "mean": 1.684466,
+      "scale": 0.854714,
+      "weight": 0.0
+    },
+    {
+      "name": "same_block_ratio",
+      "label": "same-block in and out",
+      "mean": 0.200463,
+      "scale": 0.361013,
+      "weight": 0.0
+    },
+    {
+      "name": "activity_volume",
+      "label": "number of transfers",
+      "mean": 3.568757,
+      "scale": 1.016274,
+      "weight": -0.901078
+    },
+    {
+      "name": "one_off_counterparty_ratio",
+      "label": "share of one-off counterparties",
+      "mean": 0.685039,
+      "scale": 0.236531,
+      "weight": 0.0
+    },
+    {
+      "name": "value_retention",
+      "label": "value kept vs value moved",
+      "mean": 0.649257,
+      "scale": 0.430242,
+      "weight": 0.0
+    },
+    {
+      "name": "token_breadth",
+      "label": "distinct tokens moved",
+      "mean": 2.392873,
+      "scale": 1.116233,
+      "weight": 0.0
+    },
+    {
+      "name": "active_span",
+      "label": "blocks between first and last transfer",
+      "mean": 13.74284,
+      "scale": 2.414197,
+      "weight": 0.0
+    },
+    {
+      "name": "burst_ratio",
+      "label": "share of transfers inside one short window",
+      "mean": 0.083142,
+      "scale": 0.098489,
+      "weight": 0.0
+    },
+    {
+      "name": "top_recipient_share",
+      "label": "share of value sent to one recipient",
+      "mean": 0.319077,
+      "scale": 0.244308,
+      "weight": 0.0
+    },
+    {
+      "name": "roundtrip_ratio",
+      "label": "share of counterparties that sent and received",
+      "mean": 0.128511,
+      "scale": 0.220599,
+      "weight": -1.419661
+    },
+    {
+      "name": "sender_only_share",
+      "label": "share of counterparties that only sent",
+      "mean": 0.497761,
+      "scale": 0.247923,
+      "weight": -0.58171
+    }
+  ],
+  "metrics": {
+    "labelled_wallets": 295,
+    "positives": 196,
+    "holdout_wallets": 89,
+    "holdout_roc_auc": 0.8345,
+    "holdout_pr_auc": 0.8845,
+    "holdout_precision_at_25": 0.84,
+    "holdout_recall_at_1pct_fpr": 0.2203,
+    "holdout_recall_at_5pct_fpr": 0.2542,
+    "holdout_brier": 0.1381,
+    "train_roc_auc": 0.8531,
+    "cv_roc_auc": 0.8516,
+    "l2": 1.0
+  },
+  "dataset": {
+    "hash": "dcdae0f88e9bb65c",
+    "sources": [
+      "ordinary_eoa",
+      "scamsniffer"
+    ],
+    "seed": 11,
+    "holdout_fraction": 0.3,
+    "built_at": "2026-12-15"
+  },
+  "selection": {
+    "features": [
+      "activity_volume",
+      "roundtrip_ratio",
+      "sender_only_share"
+    ],
+    "cv_trace": {
+      "activity_volume": 0.7906,
+      "roundtrip_ratio": 0.82,
+      "sender_only_share": 0.8516
+    }
+  }
+}
