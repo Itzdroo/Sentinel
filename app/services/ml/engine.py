@@ -29,7 +29,6 @@ from app.services.ml.model import Driver, RiskModel
 
 MODEL_PATH = APP_DIR / "data" / "ml" / "risk_model.json"
 MAX_DRIVERS = 3
-HIGH_BAND = 0.75
 MAX_RANKED = 25
 
 
@@ -53,7 +52,6 @@ class MlRiskEngine:
         findings: list[AnomalyFinding],
         *,
         target: str,
-        profile: str = "incident_response",
         exchange_addresses: frozenset[str] = frozenset(),
         protocol_addresses: frozenset[str] = frozenset(),
         narrow_block_window: int = 2,
@@ -67,33 +65,22 @@ class MlRiskEngine:
             exchange_addresses=exchange_addresses,
             protocol_addresses=protocol_addresses,
         )
-        profiles = build_profiles(
-            events,
-            narrow_block_window=narrow_block_window,
-            exchange_addresses=exchange_addresses,
-            findings=findings,
-        )
+        profiles = build_profiles(events, narrow_block_window=narrow_block_window)
         excluded = (
             set(exchange_addresses)
             | set(protocol_addresses)
             | {event.contract_address.lower() for event in events}
+            | {target.lower()}
             | ({exit_hop.address.lower()} if exit_hop else set())
         )
-        if profile == "incident_response":
-            # The root is the victim in incident response: reported as the case
-            # target, never scored as a suspect. Audit profiles review it.
-            excluded.add(target.lower())
         node_lookup = _lowercase_nodes(graph)
-        # Incident response walks down from the exit hop; the audit profiles
-        # review the whole traced graph, so every wallet is eligible there.
-        downstream_only = exit_hop is not None and profile == "incident_response"
 
         scored: list[tuple[float, str, list[Driver], int | None, list[str]]] = []
         for address, profile in profiles.items():
             if address in excluded:
                 continue
-            hops = _hops_from(graph, node_lookup, exit_hop.address, address) if downstream_only else None
-            if downstream_only and hops is None:
+            hops = _hops_from(graph, node_lookup, exit_hop.address, address) if exit_hop else None
+            if exit_hop is not None and hops is None:
                 continue
             score, drivers = self.model.score(profile.features)
             scored.append((score, address, drivers, hops, profile.tx_hashes))
@@ -104,7 +91,7 @@ class MlRiskEngine:
                 rank=index,
                 address=address,
                 score=score,
-                band=_band(score),
+                band=_band(score, self.model),
                 hops_from_exit_hop=hops,
                 drivers=[
                     MlRiskDriver(
@@ -132,7 +119,7 @@ class MlRiskEngine:
             exit_hop=exit_hop,
             ranking=ranking,
             wallets_scored=len(profiles),
-            note=_note(exit_hop, len(ranking)),
+            note=_note(exit_hop, len(ranking), self.model, len(findings)),
         )
 
 
@@ -153,10 +140,10 @@ def _hops_from(graph: nx.DiGraph, node_lookup: dict[str, str], source: str, addr
     return max(1, math.ceil(edges / 2))
 
 
-def _band(score: float) -> str:
-    if score >= HIGH_BAND:
+def _band(score: float, model: RiskModel) -> str:
+    if score >= model.high_band:
         return "high"
-    if score >= 0.5:
+    if score >= model.medium_band:
         return "medium"
     return "low"
 
@@ -173,13 +160,20 @@ def _format_value(driver: Driver) -> str:
     return f"{driver.value:g}"
 
 
-def _note(exit_hop: ExitHop | None, ranked: int) -> str:
+def _note(exit_hop: ExitHop | None, ranked: int, model: RiskModel, findings: int) -> str:
+    parts = []
     if exit_hop is None:
-        return (
+        parts.append(
             "No exit hop found: every transfer out of the traced wallet landed on an exchange, "
             "a token contract or a known protocol. The ranking covers the whole case instead."
         )
-    return (
-        f"{ranked} wallet(s) ranked downstream of the exit hop. Scores use the rule findings and "
-        "graph structure already computed for this case, and each entry lists the features that drove it."
-    )
+    else:
+        parts.append(
+            f"{ranked} wallet(s) ranked downstream of the exit hop. Scores use only the transfer "
+            "behaviour of each wallet, and every entry lists the features that drove it."
+        )
+    if findings:
+        parts.append(f"{findings} rule finding(s) on this case are reported separately from the score.")
+    if model.caveat:
+        parts.append(model.caveat)
+    return " ".join(parts)
