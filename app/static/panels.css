@@ -793,6 +793,9 @@ html[data-theme="editorial"] .rank-row {
   .field-grid { grid-template-columns: 1fr; }
   .chart { min-height: 340px; }
   .graph-banner { padding: 12px 12px; }
+  .graph-banner-head { flex-wrap: wrap; gap: 8px; }
+  .graph-banner-head strong { flex: 1 1 100%; }
+  .focus-control { font-size: 8.5px; padding: 4px 8px; letter-spacing: 0.1em; }
   html[data-theme="editorial"] .graph-banner strong { font-size: 17px; }
   .node-label { font-size: 8px; stroke-width: 2px; }
   .graph-legend { gap: 10px; font-size: 9.5px; padding: 8px 12px; }
