@@ -734,8 +734,8 @@ function nodeLabelText(node) {
 
 function placeDefaultLabels(selection, position) {
   // Only a handful of wallets carry a label by default, so the few that do
-  // must not stack: place the most important first and drop any that would
-  // collide with one already placed.
+  // must not stack. Labels are placed in priority order and any that would
+  // land on one already placed are dropped rather than drawn over it.
   const order = (node) => {
     if (node.isRoot) return 0;
     if (node.isExit) return 1;
@@ -749,32 +749,26 @@ function placeDefaultLabels(selection, position) {
     .sort((a, b) => order(a) - order(b))
     .each(function (node) {
       const label = d3.select(this).select(".node-label");
-      const element = label.node();
-      if (!element) return;
       const anchor = position.get(node.id);
-      const text = element.textContent || "";
-      const boxWidth = text.length * 5.7 + 4;
-      const endAnchored = anchor.x > chartSize().width - 148;
-      const left = endAnchored ? anchor.x - node.r - 7 - boxWidth : anchor.x + node.r + 7;
-      const offsets = [0, -13, 13, -26, 26];
-      for (const offset of offsets) {
-        label.attr("y", 3.5 + offset);
-        const box = { left, right: left + boxWidth, top: anchor.y - 7 + offset, bottom: anchor.y + 6 + offset };
-        const collides = placed.some(
-          (other) =>
-            box.left < other.right &&
-            box.right > other.left &&
-            box.top < other.bottom &&
-            box.bottom > other.top,
-        );
-        if (!collides) {
-          placed.push(box);
-          label.classed("is-shown", true);
-          return;
-        }
+      if (!anchor) {
+        label.classed("is-shown", false);
+        return;
       }
-      label.attr("y", 3.5);
-      label.classed("is-shown", false);
+      const text = label.text() || "";
+      const width = text.length * 5.7;
+      const endAnchored = anchor.x > chartSize().width - 150;
+      const left = endAnchored ? anchor.x - node.r - 7 - width : anchor.x + node.r + 7;
+      const box = { left, right: left + width, top: anchor.y - 8, bottom: anchor.y + 7 };
+      const collides = placed.some(
+        (other) =>
+          box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top,
+      );
+      if (collides) {
+        label.classed("is-shown", false);
+        return;
+      }
+      placed.push(box);
+      label.classed("is-shown", true);
     });
 }
 
@@ -1566,4 +1560,4 @@ function debounce(callback, delay) {
     window.clearTimeout(timeoutId);
     timeoutId = window.setTimeout(() => callback(...args), delay);
   };
-    }
+}
