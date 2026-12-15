@@ -1,32 +1,9 @@
-/* Sentinel themes.
+/* Sentinel theme.
  *
- * One token block per direction: "soft" (cards floating on near-black),
- * "editorial" (type-led, hairline rules) and "dense" (compact, cooler).
- * styles.css reads every colour, radius and elevation from these tokens.
+ * One token block, "editorial": near-black page, hairline rules instead of
+ * cards, one rust accent used once, type-led hierarchy. styles.css and
+ * panels.css read every colour, radius and elevation from these tokens.
  */
-
-html[data-theme="soft"] {
-  color-scheme: dark;
-  --bg: #0a0a0a;
-  --card: linear-gradient(180deg, #1b1b1c 0%, #121213 100%);
-  --card-flat: #141415;
-  --card-raised: #1d1d1f;
-  --ink: #f1f0ee;
-  --muted: #8d8b87;
-  --line: #262627;
-  --line-strong: #3a3a3c;
-  --accent: #e6dccb;
-  --accent-ink: #0a0a0a;
-  --radius-lg: 24px;
-  --radius: 16px;
-  --radius-sm: 10px;
-  --shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
-  --gap: 22px;
-  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-display: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
-  --label-spacing: 0.14em;
-}
 
 html[data-theme="editorial"] {
   color-scheme: dark;
@@ -49,27 +26,4 @@ html[data-theme="editorial"] {
   --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
   --label-spacing: 0.22em;
-}
-
-html[data-theme="dense"] {
-  color-scheme: dark;
-  --bg: #0b0c0d;
-  --card: linear-gradient(180deg, #171819 0%, #111213 100%);
-  --card-flat: #121314;
-  --card-raised: #1a1b1c;
-  --ink: #e8e7e4;
-  --muted: #7d7f82;
-  --line: #202224;
-  --line-strong: #33363a;
-  --accent: #9fb4c7;
-  --accent-ink: #0b0c0d;
-  --radius-lg: 16px;
-  --radius: 12px;
-  --radius-sm: 8px;
-  --shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
-  --gap: 14px;
-  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-display: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
-  --label-spacing: 0.12em;
 }
