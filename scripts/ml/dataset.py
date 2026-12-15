@@ -221,6 +221,79 @@ def build_negatives(client: BlockscoutClient, rows: Rows, wanted: int, budget: f
     print(f"negatives: done, {len(rows)} rows, {client.requests} requests, {client.cache_hits} cache hits")
 
 
+# Widely held ERC-20s. Holders deep in these lists are ordinary wallets that
+# happen to hold a token, not wallets picked for being active, which is the
+# property the block-participant sample could not offer.
+HOLDER_TOKENS: tuple[tuple[str, str], ...] = (
+    ("0xdac17f958d2ee523a2206206994597c13d831ec7", "USDT"),
+    ("0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", "USDC"),
+    ("0x514910771af9ca656af840dff83e8264ecf986ca", "LINK"),
+    ("0x1f9840a85d5af5bf1d1762f925bdaddc4201f984", "UNI"),
+    ("0x6b175474e89094c44da98b954eedeac495271d0f", "DAI"),
+    ("0x95ad61b0a150d79219dcf64e1e6cc01f0b64c4ce", "SHIB"),
+)
+
+
+def fetch_many(client: BlockscoutClient, addresses: list[str], *, workers: int = 4) -> list[tuple[str, list[dict] | None, bool]]:
+    """Fetch several wallets' histories at once.
+
+    Sequential fetching is the whole cost of building this dataset, and the
+    public API tolerates a few parallel readers. Failures are returned as None
+    rather than raised, so one dead address does not sink a run.
+    """
+
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(address: str):
+        try:
+            transfers, has_more = client.token_transfers_capped(address, max_pages=MAX_PAGES)
+        except BlockscoutError as exc:
+            print(f"fetch {address}: {exc}")
+            return address, None, False
+        return address, transfers, has_more
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(one, addresses))
+
+
+args_workers = [4]
+
+
+def build_holders(client: BlockscoutClient, rows: Rows, wanted: int, budget: float) -> None:
+    """Ordinary token holders, sampled away from the exchange-heavy top of the list."""
+
+    excluded = all_known_addresses() | set(rows.seen)
+    deadline = time.monotonic() + budget
+    for token, symbol in HOLDER_TOKENS:
+        if len(rows) >= wanted or time.monotonic() > deadline:
+            break
+        try:
+            holders = client.token_holders(token, pages=4, start_page=3)
+        except BlockscoutError as exc:
+            print(f"holders {symbol}: {exc}")
+            continue
+        candidates = []
+        for item in holders:
+            party = item.get("address") or {}
+            address = str(party.get("hash") or "").lower()
+            if len(address) != 42 or address in excluded:
+                continue
+            if party.get("is_contract"):
+                continue
+            if party.get("name") or (party.get("metadata") or {}).get("tags") or party.get("public_tags"):
+                continue
+            candidates.append(address)
+        print(f"holders {symbol}: {len(candidates)} ordinary candidates from {len(holders)} holders")
+        pending = [address for address in candidates if address not in rows.seen]
+        pending = pending[: max(0, wanted - len(rows))]
+        for address, transfers, has_more in fetch_many(client, pending, workers=args_workers[0]):
+            if transfers is None:
+                continue
+            rows.add(wallet_row(address, transfers, 0, "ordinary_holder", censored=has_more))
+        print(f"holders {symbol}: {len(rows)} rows so far")
+    print(f"holders: done, {len(rows)} rows, {client.requests} requests, {client.cache_hits} cache hits")
+
+
 def build_external(client: BlockscoutClient, budget: float) -> None:
     deadline = time.monotonic() + budget
     for source, label, wanted in (
@@ -249,17 +322,21 @@ def build_external(client: BlockscoutClient, budget: float) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--stage", choices=["positives", "negatives", "external"], required=True)
+    parser.add_argument("--stage", choices=["positives", "negatives", "holders", "external"], required=True)
     parser.add_argument("--wanted", type=int, default=320)
     parser.add_argument("--budget-seconds", type=float, default=90.0)
     parser.add_argument("--pause", type=float, default=0.25)
+    parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args()
 
+    args_workers[0] = max(1, args.workers)
     client = BlockscoutClient(CACHE_DIR / "blockscout", pause=args.pause)
     if args.stage == "positives":
         build_positives(client, Rows(BUILD_DIR / "positives.jsonl"), args.wanted, args.budget_seconds)
     elif args.stage == "negatives":
         build_negatives(client, Rows(BUILD_DIR / "negatives.jsonl"), args.wanted, args.budget_seconds)
+    elif args.stage == "holders":
+        build_holders(client, Rows(BUILD_DIR / "negatives-holders.jsonl"), args.wanted, args.budget_seconds)
     else:
         build_external(client, args.budget_seconds)
 
