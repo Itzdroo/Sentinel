@@ -37,39 +37,47 @@ kept in the artifact only so the vector stays aligned with the app.
 - Every feature is rebuilt from the wallet's public ERC-20 transfer history (Blockscout API), so
   anyone can rerun the pipeline.
 
-## Held-out evaluation - PROVISIONAL, do not quote
+## Held-out evaluation - PROVISIONAL, unvalidated
 
-The holdout set was split off before any feature or hyper-parameter choice was made and was
-scored once. **The result is not trustworthy yet**, for two reasons found after it was first
-written, and both are defects in the data rather than in the fit:
+The holdout is split before any feature or hyper-parameter choice and scored once. **No figure on
+this page is trustworthy yet.** Three findings, in the order they arrived:
 
-1. **The negative class is truncated.** Ordinary wallets were sampled as block participants and
-   their transfer history was fetched with a two-page cap. Almost every negative therefore sits
-   at exactly 100 transfers (log1p 4.62), while the scam class has a median around 25. The model
-   can score well by learning "how much this wallet transacts", which says nothing about scam
-   behaviour.
-2. **The number moves with the sample.** Adding 21 negatives to the same procedure moved holdout
-   ROC AUC from 0.835 to 0.736. A metric that unstable is a sample-size artefact, not a result.
-
-Activity matching was added (`train.py --match-activity`) to select negatives whose transfer-count
-spread matches the positives, but the pool barely contains low-activity wallets, so matching only
-removed 18 of 120 negatives and the distributions still differ. It needs a negative source that
-was never conditioned on recent activity, and an equal fetch depth for both classes.
+1. **The first number was an artefact.** The first fit reported 0.835 ROC AUC. Ordinary wallets were
+   sampled as block participants and their history was fetched with a page cap, so nearly every
+   negative sat at exactly 100 transfers while the scam class had a median near 25. Adding 21
+   negatives moved the figure to 0.736, which is what an artefact looks like.
+2. **Censoring removes the artefact and most of the signal.** Histories that run past the page cap are
+   now dropped from *both* classes, so neither class is "the one that got cut off". With that rule:
+   147 scam wallets and 39 ordinary wallets survive, activity spreads overlap (median log transfer
+   count 2.83 against 3.09), and holdout ROC AUC is **0.729** on 56 wallets - 44 scam, 12 ordinary.
+3. **Most of what is left may still be activity.** `scripts/ml/diagnose.py` reports the transfer count
+   on its own at 0.610 ROC AUC on the same holdout, and the full model inside activity bands averages
+   0.801 across bands that hold 12-15 wallets each. That is a hint of behaviour signal beyond
+   activity, and it is far too small a sample to call evidence.
 
 | Metric | Holdout, provisional | Training half |
 | --- | --- | --- |
-| Wallets | 90 | 208 |
-| ROC AUC | 0.784 | 0.774 |
-| PR AUC | 0.871 | 0.838 |
-| Precision at 25 | 0.880 | 0.800 |
-| Recall at 1% FPR | 0.288 | - |
-| Recall at 5% FPR | 0.322 | - |
-| Brier | 0.192 | 0.187 |
+| Wallets | 56 | 130 |
+| ROC AUC | 0.729 | 0.856 |
+| PR AUC | 0.880 | - |
+| Precision at 25 | 0.880 | - |
+| Recall at 1% FPR | 0.091 | - |
+| Brier | 0.144 | - |
 
-Bands: **high** at score >= 0.823, **medium** at score >= 0.797 (set from the provisional holdout).
+Precision at 25 is 0.880 against a holdout base rate of 0.786, so the lift is small. Treat the score
+as a tie-breaker, not a verdict.
 
-Until the negative sample is rebuilt, treat every figure above as a description of this run and
-nothing more. The v1 positive-profile artifact is kept as `models/risk_model-0.1.0.json`.
+Bands: **high** at score >= 0.992, **medium** at score >= 0.985.
+
+### What the next version needs
+
+- A negative class that is not drawn from block participants: those wallets are active by construction.
+  It needs a source of ordinary wallets that is independent of recent activity, at a size of several
+  hundred, so a holdout has enough negatives to mean anything (12 is not enough).
+- An equal fetch depth for both classes, with censoring reported per class.
+- The within-activity analysis run on a sample large enough to distinguish 0.5 from 0.7.
+
+Until then this model should not be quoted as validated, and the app's note says so.
 
 ## What this number does not say
 
