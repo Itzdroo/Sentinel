@@ -26,4 +26,16 @@ html[data-theme="editorial"] {
   --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
   --label-spacing: 0.22em;
+
+  /* Graph ink: one monochrome ramp for role, the rust accent for the exit
+     hop and nothing else. Read by panels.css only. */
+  --node-root: #f4f2ee;
+  --node-exit: #c9724a;
+  --node-finding: #d6d0c6;
+  --node-venue: #9a9388;
+  --node-plain: #6f6a61;
+  --edge: #6b665e;
+  --edge-hot: #ada69a;
+  --edge-arrow: #8a8378;
+  --label: #d2cec6;
 }
