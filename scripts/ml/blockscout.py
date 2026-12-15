@@ -71,15 +71,28 @@ class BlockscoutClient:
     def token_transfers(self, address: str, *, max_pages: int = 2) -> list[dict]:
         """ERC-20 transfers for one address, newest first, up to ``max_pages`` pages."""
 
+        items, _ = self.token_transfers_capped(address, max_pages=max_pages)
+        return items
+
+    def token_transfers_capped(self, address: str, *, max_pages: int = 2) -> tuple[list[dict], bool]:
+        """Transfers plus whether the history continued past the page cap.
+
+        The flag matters: a wallet cut off at the cap looks busier than its
+        fetched rows say, and a training set that mixes censored and complete
+        histories teaches the model the fetch depth instead of the behaviour.
+        """
+
         items: list[dict] = []
         params: dict | None = {"type": "ERC-20"}
-        for _ in range(max_pages):
+        has_more = False
+        for page in range(max_pages):
             payload = self._get(f"/addresses/{address}/token-transfers", params)
             items.extend(payload.get("items") or [])
             params = payload.get("next_page_params")
+            has_more = bool(params)
             if not params:
                 break
-        return items
+        return items, has_more
 
     def address_info(self, address: str) -> dict:
         return self._get(f"/addresses/{address}")
