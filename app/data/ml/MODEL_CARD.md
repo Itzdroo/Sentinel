@@ -37,25 +37,39 @@ kept in the artifact only so the vector stays aligned with the app.
 - Every feature is rebuilt from the wallet's public ERC-20 transfer history (Blockscout API), so
   anyone can rerun the pipeline.
 
-## Held-out evaluation
+## Held-out evaluation - PROVISIONAL, do not quote
 
 The holdout set was split off before any feature or hyper-parameter choice was made and was
-scored once.
+scored once. **The result is not trustworthy yet**, for two reasons found after it was first
+written, and both are defects in the data rather than in the fit:
 
-| Metric | Holdout | Training half |
+1. **The negative class is truncated.** Ordinary wallets were sampled as block participants and
+   their transfer history was fetched with a two-page cap. Almost every negative therefore sits
+   at exactly 100 transfers (log1p 4.62), while the scam class has a median around 25. The model
+   can score well by learning "how much this wallet transacts", which says nothing about scam
+   behaviour.
+2. **The number moves with the sample.** Adding 21 negatives to the same procedure moved holdout
+   ROC AUC from 0.835 to 0.736. A metric that unstable is a sample-size artefact, not a result.
+
+Activity matching was added (`train.py --match-activity`) to select negatives whose transfer-count
+spread matches the positives, but the pool barely contains low-activity wallets, so matching only
+removed 18 of 120 negatives and the distributions still differ. It needs a negative source that
+was never conditioned on recent activity, and an equal fetch depth for both classes.
+
+| Metric | Holdout, provisional | Training half |
 | --- | --- | --- |
-| Wallets | 89 | 206 |
-| ROC AUC | 0.835 | 0.853 |
-| PR AUC | 0.884 | - |
-| Precision at 25 | 0.840 | - |
-| Recall at 1% FPR | 0.220 | - |
-| Recall at 5% FPR | 0.254 | - |
-| Brier | 0.138 | - |
+| Wallets | 90 | 208 |
+| ROC AUC | 0.784 | 0.774 |
+| PR AUC | 0.871 | 0.838 |
+| Precision at 25 | 0.880 | 0.800 |
+| Recall at 1% FPR | 0.288 | - |
+| Recall at 5% FPR | 0.322 | - |
+| Brier | 0.192 | 0.187 |
 
-Cross-validated ROC AUC on the training half while choosing features and L2: 0.852.
+Bands: **high** at score >= 0.823, **medium** at score >= 0.797 (set from the provisional holdout).
 
-Bands: **high** at score >= 0.878 (the 1% false-positive point on the holdout),
-**medium** at score >= 0.867.
+Until the negative sample is rebuilt, treat every figure above as a description of this run and
+nothing more. The v1 positive-profile artifact is kept as `models/risk_model-0.1.0.json`.
 
 ## What this number does not say
 
