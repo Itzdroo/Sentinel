@@ -6,13 +6,13 @@
       "trained_at": "2026-12-15",
       "feature_schema_version": "sentinel.ml.v2",
       "dataset_hash": "dcdae0f88e9bb65c",
-      "holdout_roc_auc": 0.8345,
-      "holdout_pr_auc": 0.8845,
+      "holdout_roc_auc": 0.784,
+      "holdout_pr_auc": 0.8707,
       "features": [
         "activity_volume",
-        "roundtrip_ratio",
-        "sender_only_share"
-      ]
+        "burst_ratio"
+      ],
+      "provisional": true
     }
   ]
 }
