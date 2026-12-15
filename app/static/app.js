@@ -65,8 +65,40 @@ window.addEventListener("DOMContentLoaded", () => {
   if (window.lucide) {
     window.lucide.createIcons();
   }
+  applyThemeFromUrl();
+  wireThemeSwitch();
   revealDemoBanner();
 });
+
+const THEMES = ["soft", "editorial", "dense"];
+
+function applyThemeFromUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const requested = params.get("theme");
+  setTheme(THEMES.includes(requested) ? requested : document.documentElement.dataset.theme || "soft");
+}
+
+function setTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  document.querySelectorAll("[data-theme-choice]").forEach((button) => {
+    button.classList.toggle("active", button.dataset.themeChoice === theme);
+  });
+}
+
+function wireThemeSwitch() {
+  document.querySelectorAll("[data-theme-choice]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const theme = button.dataset.themeChoice;
+      setTheme(theme);
+      const url = new URL(window.location.href);
+      url.searchParams.set("theme", theme);
+      window.history.replaceState({}, "", url);
+      if (state.payload) {
+        renderChart(state.payload);
+      }
+    });
+  });
+}
 
 async function revealDemoBanner() {
   try {
@@ -227,6 +259,7 @@ async function fetchAnalysis() {
 
 function renderPayload(payload) {
   renderStats(payload);
+  renderMlRisk(payload.ml_risk);
   renderReport(payload.report);
   renderFindings(payload.anomalies || []);
   renderWarnings(payload.metadata?.warnings || []);
@@ -279,6 +312,101 @@ function renderGraphBanner(payload) {
   const viewText = `CCTV view: ${visibleWallets} wallet clues and ${visibleTxs} transaction hops.`;
   summary.textContent = `${payload.report?.summary || "No summary available."}${timelineText} ${viewText}${hiddenNodes ? ` Hidden background nodes: ${hiddenNodes}.` : ""}`;
   graphBanner.append(titleRow, summary);
+}
+
+function renderMlRisk(ml) {
+  const panel = document.querySelector("#ml-panel");
+  const hopBox = document.querySelector("#ml-exit-hop");
+  const list = document.querySelector("#ml-ranking");
+  const note = document.querySelector("#ml-note");
+  if (!panel || !hopBox || !list || !note) return;
+
+  if (!ml) {
+    panel.hidden = true;
+    return;
+  }
+  panel.hidden = false;
+  state.exitHop = ml.exit_hop ? ml.exit_hop.address.toLowerCase() : null;
+  hopBox.replaceChildren();
+  list.replaceChildren();
+
+  if (ml.exit_hop) {
+    const eyebrow = document.createElement("span");
+    eyebrow.className = "eyebrow";
+    eyebrow.textContent = "Exit hop";
+    const address = document.createElement("code");
+    address.textContent = ml.exit_hop.address;
+    const meta = document.createElement("span");
+    meta.className = "hop-meta";
+    meta.textContent = `${formatAmount(ml.exit_hop.amount)} ${ml.exit_hop.token_symbol} left at block ${ml.exit_hop.block_number}`;
+    hopBox.append(eyebrow, address, meta);
+  } else {
+    const empty = document.createElement("span");
+    empty.className = "hop-meta";
+    empty.textContent = "No exit hop: every transfer out landed on an exchange or a contract.";
+    hopBox.append(empty);
+  }
+
+  list.replaceChildren(...(ml.ranking || []).map(renderRankRow));
+  note.textContent = `Ranking signal, not a probability. ${ml.note}`;
+}
+
+function renderRankRow(row) {
+  const item = document.createElement("li");
+  item.className = "rank-row";
+
+  const index = document.createElement("span");
+  index.className = "rank-index";
+  index.textContent = String(row.rank).padStart(2, "0");
+
+  const body = document.createElement("div");
+  body.className = "rank-body";
+  const address = document.createElement("code");
+  address.className = "rank-address";
+  address.textContent = shortAddress(row.address);
+  address.title = row.address;
+  const meta = document.createElement("span");
+  meta.className = "rank-meta";
+  const hops = row.hops_from_exit_hop ? ` · ${row.hops_from_exit_hop} hop${row.hops_from_exit_hop > 1 ? "s" : ""} from exit` : "";
+  meta.textContent = `${row.band} risk${hops}`;
+  const drivers = document.createElement("span");
+  drivers.className = "rank-drivers";
+  const ordered = [...(row.drivers || [])].sort((a, b) => b.contribution - a.contribution);
+  drivers.textContent = ordered
+    .slice(0, 3)
+    .map((driver) => `${driver.label} ${formatDriverValue(driver)} ${driver.contribution >= 0 ? "+" : "\u2212"}${Math.abs(driver.contribution).toFixed(2)}`)
+    .join(" · ");
+  body.append(address, meta, drivers);
+
+  const score = document.createElement("span");
+  score.className = "rank-score";
+  score.innerHTML = `${row.score.toFixed(2)}<span>score</span>`;
+
+  const bar = document.createElement("div");
+  bar.className = "rank-bar";
+  const fill = document.createElement("i");
+  fill.style.setProperty("--score", `${Math.round(row.score * 100)}%`);
+  bar.append(fill);
+
+  item.append(index, body, score, bar);
+  return item;
+}
+
+function shortAddress(value) {
+  const text = String(value || "");
+  return text.length > 16 ? `${text.slice(0, 8)}\u2026${text.slice(-6)}` : text;
+}
+
+function formatDriverValue(driver) {
+  if (["rule_anomaly", "splitter_pattern", "bridge_pattern", "flash_loan_pattern", "exchange_touchpoint"].includes(driver.feature)) {
+    return driver.value >= 0.5 ? "yes" : "no";
+  }
+  return Number(driver.value).toLocaleString(undefined, { maximumFractionDigits: 2 });
+}
+
+function formatAmount(value) {
+  if (typeof value !== "number") return "";
+  return value.toLocaleString(undefined, { maximumFractionDigits: 2 });
 }
 
 function renderReport(report) {
@@ -810,7 +938,8 @@ function nodeLabel(item) {
   if (item.kind === "transaction") {
     return `${item.label || formatAddress(item.id)}`;
   }
-  if (!item.risk_score && !item.role) {
+  const isExitHop = state.exitHop && String(item.id).toLowerCase() === state.exitHop;
+  if (!isExitHop && (item.risk_score || 0) < 0.5) {
     return "";
   }
   if (item.role) {
