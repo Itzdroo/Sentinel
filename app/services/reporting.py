@@ -25,7 +25,14 @@ class UseCaseReportBuilder:
         profile: AnalysisProfile,
         root_target: str | None = None,
     ) -> UseCaseReport:
-        protocol_roles = self.detect_protocol_roles(graph, events, root_target=root_target)
+        # The traced address is an input, not a discovered role. Incident
+        # response treats it as the victim, so it is excluded there; the audit
+        # and compliance profiles review the root itself, so its labels stand.
+        protocol_roles = self.detect_protocol_roles(
+            graph,
+            events,
+            root_target=root_target if profile == "incident_response" else None,
+        )
         self.annotate_graph(graph, protocol_roles, anomalies)
 
         if profile == "defi_audit":
@@ -43,8 +50,9 @@ class UseCaseReportBuilder:
     ) -> list[ProtocolRoleFinding]:
         """Classify wallets by structural role.
 
-        The traced address itself is skipped: it is the subject of the case, and
-        labelling the victim wallet a "dispersal hub" would read as accusing it.
+        ``root_target`` is skipped when the caller passes it; the report builder
+        does that for the incident-response profile, where the root is the
+        victim rather than a wallet under review.
         """
         tokens_by_node: dict[str, set[str]] = defaultdict(set)
         blocks_by_node: dict[str, set[int]] = defaultdict(set)
