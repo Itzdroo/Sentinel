@@ -19,6 +19,7 @@ from app.services.etherscan import EtherscanClient
 from app.services.feature_store import FeatureStore
 from app.services.graph_builder import GraphConstructionFactory
 from app.services.heuristics import ForensicsHeuristicsEngine
+from app.services.ml import MlRiskEngine
 from app.services.ingestion import IngestionEngine
 from app.services.persistence import AnalysisCache, provider_fingerprint
 from app.services.reporting import UseCaseReportBuilder
@@ -43,6 +44,7 @@ class FlowAnalyzer:
         self.graph_factory = GraphConstructionFactory()
         self.heuristics = ForensicsHeuristicsEngine()
         self.feature_store = FeatureStore(self.heuristics)
+        self.ml_risk = MlRiskEngine()
         self.report_builder = UseCaseReportBuilder()
         self.serializer = D3PayloadSerializer()
         self._clients: dict[str, EthereumClient] = {}
@@ -148,6 +150,26 @@ class FlowAnalyzer:
         )
         payload = self.serializer.serialize(graph, anomalies=anomalies, report=report, metadata=metadata)
         payload.wallet_features = feature_result.wallet_features
+        payload.ml_risk = self.ml_risk.assess(
+            graph,
+            decoded_events,
+            anomalies,
+            target=request.target,
+            exchange_addresses=self.exchange_registry.addresses(request.chain),
+            protocol_addresses={
+                role.address
+                for role in report.protocol_roles
+                if role.role in {"swap_router_candidate", "liquidity_pool_candidate"}
+            },
+            narrow_block_window=request.narrow_block_window,
+        )
+        if payload.ml_risk and payload.ml_risk.exit_hop:
+            hop = payload.ml_risk.exit_hop
+            report.highlights.insert(
+                0,
+                f"Funds first left the traced wallet to {hop.address} at block {hop.block_number} "
+                f"({hop.amount:g} {hop.token_symbol}); the ranking below starts from that hop.",
+            )
         if self.settings.cache_enabled and request.use_cache:
             self.cache.set(request, payload, provider_fingerprint=fingerprint)
         return payload
