@@ -126,6 +126,7 @@ class FlowAnalyzer:
             decoded_events,
             anomalies,
             profile=request.analysis_profile,
+            root_target=request.target,
         )
         metadata = AnalysisMetadata(
             chain=request.chain,
