@@ -37,6 +37,9 @@ CANDIDATE_FEATURES = {
     "sender_only_share",
     "out_in_ratio",
     "token_breadth",
+    "value_retention",
+    "same_block_ratio",
+    "counterparty_breadth",
 }
 
 
@@ -81,7 +84,11 @@ def fit_and_score(positives: list[dict], negatives: list[dict], *, matched: bool
 
 def main() -> None:
     positives = [row for row in load_rows([BUILD_DIR / "positives.jsonl"]) if not row.get("censored")]
-    negatives = [row for row in load_rows([BUILD_DIR / "negatives.jsonl"]) if not row.get("censored")]
+    negatives = [
+        row
+        for row in load_rows([BUILD_DIR / "negatives.jsonl", BUILD_DIR / "negatives-holders.jsonl"])
+        if not row.get("censored")
+    ]
     print(f"uncensored rows: {len(positives)} positives, {len(negatives)} negatives")
     print(json.dumps({"raw": fit_and_score(positives, negatives, matched=False)}, indent=2))
     print(json.dumps({"matched": fit_and_score(positives, negatives, matched=True)}, indent=2))
