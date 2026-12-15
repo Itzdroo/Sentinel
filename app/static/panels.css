@@ -100,6 +100,13 @@ html[data-theme="editorial"] .toolbar-actions button {
   border-radius: var(--radius-sm);
 }
 
+.chart-frame {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 .chart {
   position: relative;
   flex: 1 1 auto;
@@ -152,30 +159,42 @@ html[data-theme="editorial"] .graph-banner strong {
   font-weight: 400;
 }
 
-.filter-toggle-btn {
-  padding: 5px 11px;
-  background: transparent;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  color: var(--muted);
-  font-size: 10px;
-  cursor: pointer;
-  white-space: nowrap;
+.graph-banner-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
 }
 
-.graph-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
-  padding: 10px 16px;
-  border-top: 1px solid var(--line);
-  font-size: 10.5px;
+.focus-control {
+  flex: 0 0 auto;
+  padding: 5px 10px;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
   color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.focus-control:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+
+.chart > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .graph-popup {
   position: absolute;
-  z-index: 5;
+  z-index: 6;
   max-width: 260px;
   padding: 12px 14px;
   background: var(--card-raised);
@@ -187,22 +206,209 @@ html[data-theme="editorial"] .graph-banner strong {
   pointer-events: none;
 }
 
+.graph-popup .popup-title {
+  font-family: var(--font-display);
+  font-size: 15px;
+}
+
+.graph-popup .popup-meta {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.graph-popup .popup-hint {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* ------------------------------------------------------------- graph ink */
+
+.graph-link {
+  fill: none;
+  stroke: var(--edge);
+  stroke-linecap: round;
+}
+
+.graph-link:hover {
+  stroke: var(--edge-hot);
+}
+
+.flow-arrow {
+  fill: var(--edge-arrow);
+  opacity: 0.85;
+}
+
+.node-group {
+  cursor: pointer;
+}
+
+.node-dot {
+  stroke: var(--bg);
+  stroke-width: 1.1px;
+}
+
+.node-group.role-root .node-dot {
+  fill: var(--node-root);
+}
+
+.node-group.role-exit .node-dot {
+  fill: var(--node-exit);
+}
+
+.node-group.role-finding .node-dot {
+  fill: var(--node-finding);
+}
+
+.node-group.role-venue .node-dot {
+  fill: var(--bg);
+  stroke: var(--node-venue);
+  stroke-width: 1.6px;
+}
+
+.node-group.role-plain .node-dot {
+  fill: var(--node-plain);
+}
+
+.node-group:hover .node-dot,
+.node-group.is-selected .node-dot {
+  stroke: var(--ink);
+  stroke-width: 2px;
+}
+
+.node-bar {
+  fill: var(--node-plain);
+}
+
+.node-group.role-root .node-bar {
+  fill: var(--node-root);
+}
+
+.node-group.role-exit .node-bar {
+  fill: var(--node-exit);
+}
+
+.node-group.role-finding .node-bar {
+  fill: var(--node-finding);
+}
+
+.node-group.role-venue .node-bar {
+  fill: var(--node-venue);
+}
+
+.node-group.sankey:hover .node-bar,
+.node-group.sankey.is-selected .node-bar {
+  fill: var(--ink);
+}
+
 .node-label {
   font-family: var(--font-mono);
   font-size: 9px;
-  fill: #b9b7b2;
+  letter-spacing: 0.01em;
+  fill: var(--label);
+  opacity: 0;
+  transition: opacity 120ms ease-out;
   paint-order: stroke;
-  stroke: #0a0a0a;
+  stroke: var(--bg);
   stroke-width: 2.5px;
   stroke-linejoin: round;
   pointer-events: none;
 }
 
-.link-label {
+.node-label.is-shown,
+.node-group:hover .node-label,
+.node-group.is-selected .node-label {
+  opacity: 1;
+}
+
+.node-group.role-root .node-label {
+  fill: var(--ink);
+}
+
+.node-group.role-exit .node-label {
+  fill: var(--node-exit);
+}
+
+/* --------------------------------------------------------------- legend */
+
+.graph-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  margin-top: 12px;
+  padding-top: 11px;
+  border-top: 1px solid var(--line);
+  font-size: 10px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.graph-legend-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   font-family: var(--font-mono);
-  font-size: 9px;
-  fill: var(--muted);
-  pointer-events: none;
+  font-size: 8.5px;
+  letter-spacing: var(--label-spacing);
+  text-transform: uppercase;
+}
+
+.graph-legend-close {
+  margin-left: auto;
+  padding: 0 2px;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--node-plain);
+}
+
+.legend-dot.role-root {
+  background: var(--node-root);
+}
+
+.legend-dot.role-exit {
+  background: var(--node-exit);
+}
+
+.legend-dot.role-finding {
+  background: var(--node-finding);
+}
+
+.legend-dot.role-venue {
+  background: transparent;
+  border: 1.5px solid var(--node-venue);
+}
+
+.legend-line span {
+  width: 26px;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--edge) 0%, var(--edge-hot) 100%);
 }
 
 /* ------------------------------------------------------------ side panel */
