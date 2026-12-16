@@ -5,12 +5,21 @@ from typing import Any
 
 from web3 import Web3
 
+from app.core.addressing import EVM_CODEC, AddressCodec
 from app.core.exceptions import DecodeError
 from app.models.schemas import DecodedTransferEvent, TokenMetadata
 from app.services.web3_client import TRANSFER_TOPIC, normalize_hex
 
 
 class TransferDecoder:
+    """Decode a Transfer event into a transfer the pipeline can reason about.
+
+    The log is EVM-shaped on every chain we support: a Transfer topic, indexed
+    from and to, a value payload. What changes per chain is the address form,
+    so the codec is the only thing that varies - TRC-20 rows arrive through the
+    TRON client in the same shape and decode here with the TRON codec.
+    """
+
     def decode(
         self,
         raw_log: dict[str, Any],
@@ -18,22 +27,22 @@ class TransferDecoder:
         token_metadata: TokenMetadata,
         block_timestamp: int,
         explicit_abi: list[dict[str, Any]] | None = None,
+        codec: AddressCodec = EVM_CODEC,
     ) -> DecodedTransferEvent:
         topics = [normalize_hex(topic) for topic in raw_log.get("topics", [])]
         if not topics or topics[0].lower() != TRANSFER_TOPIC:
-            raise DecodeError("Log is not an ERC-20 Transfer event")
+            raise DecodeError("Log is not a Transfer event")
 
         decoded = self._decode_with_explicit_abi(topics, raw_log, explicit_abi)
         if decoded is None:
-            decoded = self._decode_with_signature_fallback(topics, raw_log)
-
+            decoded = self._decode_with_signature_fallback(topics, raw_log, codec)
         value_raw = decoded["value_raw"]
         if decoded["asset_standard"] == "ERC721":
             amount = 1.0
         else:
             amount = float(Decimal(value_raw) / (Decimal(10) ** token_metadata.decimals))
         return DecodedTransferEvent(
-            contract_address=Web3.to_checksum_address(raw_log["address"]),
+            contract_address=codec.contract_display(raw_log["address"]),
             event_type=decoded["event_type"],
             asset_standard=decoded["asset_standard"],
             from_address=decoded["from_address"],
@@ -90,15 +99,20 @@ class TransferDecoder:
         if not unindexed or unindexed[0].get("type") not in {"uint256", "uint"}:
             return None
         return {
-            "event_type": "erc20_transfer",
-            "asset_standard": "ERC20",
-            "from_address": topic_to_address(topics[1]),
-            "to_address": topic_to_address(topics[2]),
+            "event_type": codec.fungible_event_type,
+            "asset_standard": codec.fungible_standard,
+            "from_address": codec.from_topic(topics[1]),
+            "to_address": codec.from_topic(topics[2]),
             "value_raw": decode_uint256(raw_log.get("data", "0x")),
             "token_id": None,
         }
 
-    def _decode_with_signature_fallback(self, topics: list[str], raw_log: dict[str, Any]) -> dict[str, Any]:
+    def _decode_with_signature_fallback(
+        self,
+        topics: list[str],
+        raw_log: dict[str, Any],
+        codec: AddressCodec = EVM_CODEC,
+    ) -> dict[str, Any]:
         if len(topics) < 3:
             raise DecodeError("Transfer log is missing indexed from/to topics", details={"topics": topics})
         data = normalized_data(raw_log.get("data", "0x"))
@@ -112,10 +126,10 @@ class TransferDecoder:
                 "token_id": topic_to_uint256(topics[3]),
             }
         return {
-            "event_type": "erc20_transfer",
-            "asset_standard": "ERC20",
-            "from_address": topic_to_address(topics[1]),
-            "to_address": topic_to_address(topics[2]),
+            "event_type": codec.fungible_event_type,
+            "asset_standard": codec.fungible_standard,
+            "from_address": codec.from_topic(topics[1]),
+            "to_address": codec.from_topic(topics[2]),
             "value_raw": decode_uint256(raw_log.get("data", "0x")),
             "token_id": None,
         }
