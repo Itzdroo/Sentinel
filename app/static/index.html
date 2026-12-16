@@ -118,8 +118,9 @@
           <h2>How to read this</h2>
           <ol>
             <li><strong>Root target</strong> the wallet or contract you entered.</li>
-            <li><strong>Exit hop</strong> the first transfer out that is not an exchange or contract.</li>
+            <li><strong>First hop out</strong> the first transfer out that is not an exchange or a contract (the exit hop).</li>
             <li><strong>Ranking</strong> wallets downstream of that hop, ordered for triage.</li>
+            <li><strong>Found by discovery</strong> wallets the trace never reached, which discovery followed out from the flow.</li>
             <li><strong>Focus</strong> the graph opens on the root and its neighbours; click a wallet to open its own.</li>
           </ol>
           <p>Scores are a ranking signal, not a probability.</p>
@@ -153,8 +154,25 @@
           <div class="panel-heading">
             <h2>Where the money went</h2>
           </div>
+          <div class="plain-summary" id="ml-summary" hidden>
+            <p id="ml-summary-text"></p>
+          </div>
           <div class="exit-hop" id="ml-exit-hop"></div>
+          <div class="discovery" id="ml-discovery" hidden>
+            <div class="discovery-head">
+              <span class="eyebrow">Discovery</span>
+            </div>
+            <p class="discovery-note" id="ml-discovery-note"></p>
+          </div>
           <ol class="ranking" id="ml-ranking"></ol>
+          <p class="list-count" id="ml-ranking-count" hidden></p>
+          <section class="discovered" id="ml-discovered" hidden>
+            <div class="discovered-head">
+              <span class="eyebrow">Found by discovery</span>
+            </div>
+            <ol class="ranking" id="ml-discovered-ranking"></ol>
+            <p class="list-count" id="ml-discovered-count" hidden></p>
+          </section>
           <p class="ml-note" id="ml-note"></p>
         </section>
         <section>

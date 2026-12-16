@@ -299,7 +299,8 @@ function renderMlRisk(ml) {
   if (ml.exit_hop) {
     const eyebrow = document.createElement("span");
     eyebrow.className = "eyebrow";
-    eyebrow.textContent = "Exit hop";
+    eyebrow.textContent = "First hop out";
+    eyebrow.title = "Exit hop: the first transfer out of the traced wallet that did not land on an exchange or a contract.";
     const address = document.createElement("code");
     address.textContent = ml.exit_hop.address;
     const meta = document.createElement("span");
@@ -309,12 +310,243 @@ function renderMlRisk(ml) {
   } else {
     const empty = document.createElement("span");
     empty.className = "hop-meta";
-    empty.textContent = "No exit hop: every transfer out landed on an exchange or a contract.";
+    empty.textContent = "Nothing left the traced wallet as a plain transfer: every transfer out landed on an exchange or a contract.";
     hopBox.append(empty);
   }
 
-  list.replaceChildren(...(ml.ranking || []).map(renderRankRow));
-  note.textContent = `Ranking signal, not a probability. ${ml.note}`;
+  renderPlainSummary(ml);
+  renderDiscovery(ml);
+  list.replaceChildren(...(ml.ranking || []).map((row) => renderRankRow(row)));
+  renderCap("#ml-ranking-count", (ml.ranking || []).length, ml.wallets_scored, "traced");
+  renderDiscoveryRanking(ml);
+  note.textContent = `Ranking signal, not a probability. ${plainWording(ml.note)}`;
+}
+
+// Both lists are capped, so say when one is: a reader counting rows against the note
+// should not have to guess why the numbers disagree.
+function renderCap(selector, shown, total, label) {
+  const element = document.querySelector(selector);
+  if (!element) return;
+  const counted = Number(total);
+  if (!Number.isFinite(counted) || counted <= shown) {
+    element.hidden = true;
+    element.textContent = "";
+    return;
+  }
+  element.hidden = false;
+  element.textContent = `${shown} of ${counted} ${label} wallets shown`;
+}
+
+function renderDiscoveryRanking(ml) {
+  const block = document.querySelector("#ml-discovered");
+  const list = document.querySelector("#ml-discovered-ranking");
+  if (!block || !list) return;
+  const rows = ml.discovery_ranking || [];
+  block.hidden = rows.length === 0;
+  list.replaceChildren(...rows.map((row) => renderDiscoveredRow(row)));
+  renderCap("#ml-discovered-count", rows.length, ml.discovered_wallets, "discovered");
+}
+
+// Wallets discovery added, ordered by share of the traced flow. A symbol is attacker
+// controlled, so the contract address leads and the symbol only annotates it.
+function renderDiscoveredRow(row) {
+  const item = document.createElement("li");
+  item.className = "rank-row is-discovered";
+
+  const index = document.createElement("span");
+  index.className = "rank-index";
+  index.textContent = String(row.rank).padStart(2, "0");
+
+  const body = document.createElement("div");
+  body.className = "rank-body";
+  const address = document.createElement("code");
+  address.className = "rank-address";
+  address.textContent = shortAddress(row.address);
+  address.title = row.address;
+
+  const share = document.createElement("span");
+  share.className = "rank-share";
+  share.textContent = shareLabel(row);
+  share.title = shareTitle(row);
+
+  const meta = document.createElement("span");
+  meta.className = "rank-meta";
+  meta.textContent = `${row.band} risk${caseWeightText(row)}`;
+
+  body.append(address, share, meta);
+
+  const score = document.createElement("span");
+  score.className = "rank-score";
+  score.textContent = row.score.toFixed(2);
+  const scoreLabel = document.createElement("span");
+  scoreLabel.textContent = "score";
+  score.append(scoreLabel);
+
+  item.append(index, body, score);
+  return item;
+}
+
+// Wallets the trace itself reached.
+function tracedWallets() {
+  const nodes = state.payload?.nodes || [];
+  return new Set(nodes.map((node) => String(node.id).toLowerCase()));
+}
+
+// What happened, in sentences, for a reader who does not work in forensics. Written by
+// the assessment; the page only renders it and renders nothing when it is absent.
+// Plain names for the metrics a reader meets before any technical term.
+const PLAIN_METRICS = {
+  recipient_count: "Wallets that received funds",
+  high_severity_findings: "High-severity findings",
+  dispersal_candidate_count: "Wallets worth a closer look",
+  first_block: "First block",
+  last_block: "Last block",
+  transfer_count: "Transfers",
+  token_symbol_count: "Tokens seen",
+  graph_density: "How connected the graph is",
+  protocol_candidate_count: "Likely protocol contracts",
+};
+
+function plainMetricName(key) {
+  return PLAIN_METRICS[key] || titleCase(key);
+}
+
+function plainSummaryText(payload) {
+  if (!payload) return "";
+  const candidate = payload.plain_summary || payload.report?.plain_summary || payload.ml_risk?.plain_summary;
+  if (Array.isArray(candidate)) return candidate.filter(Boolean).join(" ");
+  return String(candidate || "").trim();
+}
+
+function renderPlainSummary(ml) {
+  const block = document.querySelector("#ml-summary");
+  const text = document.querySelector("#ml-summary-text");
+  if (!block || !text) return;
+  const summary = plainSummaryText(state.payload) || (ml && ml.plain_summary ? String(ml.plain_summary) : "");
+  block.hidden = !summary;
+  text.textContent = summary;
+}
+
+// Temporary guard, not a translation layer. The assessment's own note still says
+// "7 wallet(s) ranked downstream of the exit hop", and this keeps the last line a reader
+// sees in plain words until the API owns that copy. It rewrites a count against its noun
+// and that one term, and leaves anything it does not recognise untouched. Delete it when
+// the API's note reads properly; nothing else depends on it.
+const COUNT_NOUNS = [
+  "wallet",
+  "rule finding",
+  "transfer",
+  "contract",
+  "different token contract",
+  "recipient",
+  "candidate",
+];
+
+function plainWording(text) {
+  let out = String(text || "");
+  for (const noun of COUNT_NOUNS) {
+    const pattern = new RegExp(`(\\d+)\\s+${noun.replace(/ /g, "\\s+")}\\(s\\)`, "g");
+    out = out.replace(pattern, (_, count) => `${count} ${noun}${Number(count) === 1 ? "" : "s"}`);
+  }
+  out = out.replace(/\bexit hop\b/g, "first hop out");
+  return out;
+}
+
+function renderDiscovery(ml) {
+  const block = document.querySelector("#ml-discovery");
+  const text = document.querySelector("#ml-discovery-note");
+  if (!block || !text) return;
+  const sentence = (ml.discovery_note || "").trim();
+  if (!sentence) {
+    block.hidden = true;
+    text.textContent = "";
+    return;
+  }
+  block.hidden = false;
+  text.textContent = plainWording(sentence);
+}
+
+function formatShare(value) {
+  const percent = Number(value) * 100;
+  if (!Number.isFinite(percent)) return "";
+  return `${percent.toFixed(percent >= 10 ? 1 : 2)}%`;
+}
+
+// A discovered wallet's weight is often a fraction of a percent, so two decimals
+// would print "0.00%" for a row that did carry something.
+function formatCaseShare(value) {
+  const percent = Number(value) * 100;
+  if (!Number.isFinite(percent)) return "";
+  if (percent >= 1) return `${percent.toFixed(1)}%`;
+  if (percent >= 0.01) return `${percent.toFixed(2)}%`;
+  if (percent > 0) return `${percent.toFixed(3)}%`;
+  return "0%";
+}
+
+// The share is measured inside one token contract, and symbols are chosen by whoever
+// deployed the token, so the contract address is the identifier a reader can check and
+// the symbol only annotates it.
+function shareLabel(row) {
+  const share = formatShare(row.flow_share);
+  const token = shareToken(row);
+  if (!token) return `${share} of the flow it received`;
+  const symbol = shareSymbol(row);
+  return symbol ? `${share} of ${token} (${symbol})` : `${share} of ${token}`;
+}
+
+function shareToken(row) {
+  const entry = primaryFlowToken(row);
+  const raw = entry ? entry.token_address : row.flow_token_address;
+  if (raw) return shortAddress(String(raw));
+  const legacy = row.flow_token;
+  const symbol = legacy && typeof legacy === "object" ? legacy.symbol || "" : legacy;
+  return symbol ? "an unlisted contract" : "";
+}
+
+function shareSymbol(row) {
+  const entry = primaryFlowToken(row);
+  const raw = entry ? entry.token : row.flow_token;
+  const value = raw && typeof raw === "object" ? raw.symbol || raw.token_symbol || "" : raw;
+  const symbol = String(value || "").trim();
+  // Homoglyph symbols are the point of the address-first label; keep them short and
+  // never let them be the only identifier.
+  return symbol.slice(0, 16);
+}
+
+function primaryFlowToken(row) {
+  const rows = row.flow_by_token || [];
+  if (!rows.length) return null;
+  return [...rows].sort((a, b) => (b.share || 0) - (a.share || 0))[0];
+}
+
+// A weight of zero means the wallet moved only tokens the traced case never saw, which
+// is not the same as moving nothing: say so instead of printing 0%.
+function caseWeightText(row) {
+  const weight = row.flow_weight;
+  if (weight === null || weight === undefined) return "";
+  const value = Number(weight);
+  if (!Number.isFinite(value)) return "";
+  if (value <= 0) return " \u00b7 none of the traced tokens";
+  return ` \u00b7 ${formatCaseShare(value)} of the case`;
+}
+
+function caseWeightCell(row) {
+  const weight = row.flow_weight;
+  if (weight === null || weight === undefined) return "&mdash;";
+  const value = Number(weight);
+  if (!Number.isFinite(value)) return "&mdash;";
+  if (value <= 0) return "none of the traced tokens";
+  return `${formatCaseShare(value)} of the case`;
+}
+
+function shareTitle(row) {
+  const symbol = shareSymbol(row);
+  const token = shareToken(row);
+  if (!token) {
+    return "Share of the flow that reached this wallet, measured inside one token contract: the largest of its per-token shares. Two wallets can each read 100% when they carry different tokens.";
+  }
+  const named = symbol ? `${symbol} at ${token}` : `the token at ${token}`;
+  return `Share of the traced flow of ${named} that reached this wallet. Symbols are set by whoever deployed the token, so check the contract address before trusting the name.`;
 }
 
 function renderRankRow(row) {
@@ -334,19 +566,25 @@ function renderRankRow(row) {
   const meta = document.createElement("span");
   meta.className = "rank-meta";
   const hops = row.hops_from_exit_hop
-    ? ` \u00b7 ${row.hops_from_exit_hop} hop${row.hops_from_exit_hop > 1 ? "s" : ""} from exit`
+    ? ` \u00b7 ${row.hops_from_exit_hop} hop${row.hops_from_exit_hop > 1 ? "s" : ""} downstream`
     : "";
   meta.textContent = `${row.band} risk${hops}`;
-  const drivers = document.createElement("span");
-  drivers.className = "rank-drivers";
+  meta.title = "Band is the model's risk band; hops are counted from the exit hop, the first hop out.";
+  const drivers = document.createElement("details");
+  drivers.className = "rank-tech";
+  const summary = document.createElement("summary");
+  summary.textContent = "Why it scored this way";
+  const driverLine = document.createElement("span");
+  driverLine.className = "rank-drivers";
   const ordered = [...(row.drivers || [])].sort((a, b) => b.contribution - a.contribution);
-  drivers.textContent = ordered
+  driverLine.textContent = ordered
     .slice(0, 3)
     .map(
       (driver) =>
         `${driver.label} ${formatDriverValue(driver)} ${driver.contribution >= 0 ? "+" : "\u2212"}${Math.abs(driver.contribution).toFixed(2)}`,
     )
     .join(" \u00b7 ");
+  drivers.append(summary, driverLine);
   body.append(address, meta, drivers);
 
   const score = document.createElement("span");
@@ -1319,16 +1557,25 @@ function buildReportHtml(payload) {
   const metadata = payload.metadata || {};
   const anomalies = payload.anomalies || [];
   const ml = payload.ml_risk || null;
+  const plainSummary = plainSummaryText(payload);
   const generated = new Date().toLocaleString();
 
   const hopBlock = ml && ml.exit_hop
     ? `<div class="hop">
-         <div class="hop-label">Exit hop</div>
+         <div class="hop-label">First hop out</div>
          <div class="hop-addr">${escapeHtml(ml.exit_hop.address)}</div>
          <div class="hop-meta">${escapeHtml(formatAmount(ml.exit_hop.amount))} ${escapeHtml(ml.exit_hop.token_symbol)} left at block ${ml.exit_hop.block_number}</div>
        </div>`
-    : `<p class="muted">No exit hop: every transfer out of the traced wallet landed on an exchange or a contract.</p>`;
+    : `<p class="muted">Nothing left the traced wallet as a plain transfer: every transfer out landed on an exchange or a contract.</p>`;
 
+  const discoveryBlock = ml && ml.discovery_note
+    ? `<div class="discovery">
+         <div class="discovery-label">Discovery${Number(ml.discovered_wallets || 0) ? ` &middot; ${Number(ml.discovered_wallets)} wallet${Number(ml.discovered_wallets) === 1 ? "" : "s"} added` : ""}</div>
+         <p>${escapeHtml(plainWording(ml.discovery_note))}</p>
+       </div>`
+    : "";
+
+  const technical = [];
   const rankingRows = ml && ml.ranking && ml.ranking.length
     ? ml.ranking
         .map((row) => {
@@ -1339,19 +1586,35 @@ function buildReportHtml(payload) {
                 `${escapeHtml(driver.label)} ${driver.contribution >= 0 ? "+" : "&minus;"}${Math.abs(driver.contribution).toFixed(2)}`,
             )
             .join(" &middot; ");
+          technical.push(`<li><span class="addr">${escapeHtml(row.address)}</span> &middot; ${why}</li>`);
           return `<tr>
             <td class="num">${String(row.rank).padStart(2, "0")}</td>
             <td class="addr">${escapeHtml(row.address)}</td>
             <td class="num">${row.score.toFixed(2)}</td>
             <td>${escapeHtml(row.band)}</td>
-            <td class="why">${why}</td>
           </tr>`;
         })
         .join("")
-    : `<tr><td colspan="5" class="muted">No ranked wallets for this case.</td></tr>`;
+    : `<tr><td colspan="4" class="muted">No traced wallets were ranked for this case.</td></tr>`;
+
+  const discoveredRows = ml && ml.discovery_ranking && ml.discovery_ranking.length
+    ? ml.discovery_ranking
+        .map((row) => {
+          const weightText = caseWeightCell(row);
+          return `<tr class="found">
+            <td class="num">${String(row.rank).padStart(2, "0")}</td>
+            <td class="addr">${escapeHtml(row.address)}</td>
+            <td class="src">${escapeHtml(shareLabel(row))}</td>
+            <td class="src">${weightText}</td>
+            <td class="num">${row.score.toFixed(2)}</td>
+            <td>${escapeHtml(row.band)}</td>
+          </tr>`;
+        })
+        .join("")
+    : `<tr><td colspan="6" class="muted">Discovery added no wallets to this case.</td></tr>`;
 
   const metricCells = Object.entries(report.key_metrics || {})
-    .map(([key, value]) => `<div class="metric"><span>${escapeHtml(titleCase(key))}</span>${escapeHtml(String(value))}</div>`)
+    .map(([key, value]) => `<div class="metric"><span>${escapeHtml(plainMetricName(key))}</span>${escapeHtml(String(value))}</div>`)
     .join("");
 
   const list = (items, fallback) =>
@@ -1412,6 +1675,20 @@ function buildReportHtml(payload) {
       .num, .addr { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
       .addr { word-break: break-all; }
       .why { color: #6f6a5f; }
+      .src { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 9px;
+        letter-spacing: 0.04em; color: #6f6a5f; }
+      tr.found .src { color: #b8471f; }
+      tr.found td { background: #f3eee6; }
+      .plain-summary { border-top: 1px solid #d6cfc1; border-bottom: 1px solid #d6cfc1;
+        padding: 12px 0; margin: 0 0 6px; }
+      .plain-summary p { margin: 0; font-size: 13px; line-height: 1.6; color: #17150f; }
+      ul.tech { font-size: 9.5px; color: #6f6a5f; }
+      ul.tech li { margin-bottom: 6px; }
+      .discovery { border-left: 2px solid #6f6a5f; padding: 4px 0 4px 14px; margin: 0 0 16px; }
+      .discovery-label { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 9px;
+        letter-spacing: 0.22em; text-transform: uppercase; color: #6f6a5f; }
+      .discovery p { margin: 3px 0 0; max-width: 78ch; }
+      .note { margin: 8px 0 0; font-size: 9.5px; color: #6f6a5f; max-width: 82ch; }
       .metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; background: #e6e0d5; }
       .metric { background: #faf8f4; padding: 8px 10px; }
       .metric span { display: block; font-family: ui-monospace, "SF Mono", Menlo, monospace;
@@ -1431,6 +1708,7 @@ function buildReportHtml(payload) {
     </div>
     <h1>${escapeHtml(report.title || "Investigation Report")}</h1>
     <p class="lede">${escapeHtml(report.summary || "")}</p>
+    ${plainSummary ? `<div class="plain-summary"><p>${escapeHtml(plainSummary)}</p></div>` : ""}
     <div class="meta">
       <span>Chain <b>${escapeHtml(metadata.chain || "")}</b></span>
       <span>Target <b>${escapeHtml(metadata.target || "")}</b></span>
@@ -1440,10 +1718,20 @@ function buildReportHtml(payload) {
 
     <h2>Where the money went</h2>
     ${hopBlock}
+    ${discoveryBlock}
     <table class="rank">
-      <thead><tr><th>#</th><th>Wallet</th><th>Score</th><th>Band</th><th>Why it ranked</th></tr></thead>
+      <thead><tr><th>#</th><th>Wallet</th><th>Score</th><th>Band</th></tr></thead>
       <tbody>${rankingRows}</tbody>
     </table>
+    ${ml && ml.ranking && ml.ranking.length < Number(ml.wallets_scored || 0) ? `<p class="note">${ml.ranking.length} of ${Number(ml.wallets_scored)} traced wallets shown; the ranking is capped.</p>` : ""}
+
+    <h2>Found by discovery</h2>
+    <p class="lede">Wallets the trace never reached, ordered by share of the traced flow. A share is measured inside one token contract, so the contract address identifies the token and the symbol in brackets is only its self-declared name.</p>
+    <table class="rank">
+      <thead><tr><th>#</th><th>Wallet</th><th>Share of flow</th><th>Overlap with the case</th><th>Score</th><th>Band</th></tr></thead>
+      <tbody>${discoveredRows}</tbody>
+    </table>
+    ${ml && ml.discovery_ranking && ml.discovery_ranking.length < Number(ml.discovered_wallets || 0) ? `<p class="note">${ml.discovery_ranking.length} of ${Number(ml.discovered_wallets)} discovered wallets shown.</p>` : ""}
 
     <h2>Key metrics</h2>
     <div class="metrics">${metricCells}</div>
@@ -1460,10 +1748,15 @@ function buildReportHtml(payload) {
     <h2>Anomalies</h2>
     ${findings.length ? `<ul>${findings.join("")}</ul>` : `<p class="muted">No anomaly findings.</p>`}
 
+    <h2>Technical detail</h2>
+    <p class="muted">The model features behind each traced wallet's score, for the record.</p>
+    ${technical.length ? `<ul class="tech">${technical.join("")}</ul>` : `<p class="muted">No traced wallet was scored.</p>`}
+
     <h2>Warnings</h2>
     ${list(metadata.warnings, "No warnings.")}
 
     <div class="caveat">
+      ${ml && ml.note ? `<p>${escapeHtml(plainWording(ml.note))}</p>` : ""}
       Wallet scores rank suspects for triage. They are a ranking signal, not a probability, and each score
       lists the features that produced it. Rule findings are the substantiated evidence.
     </div>
@@ -1603,4 +1896,4 @@ function debounce(callback, delay) {
     window.clearTimeout(timeoutId);
     timeoutId = window.setTimeout(() => callback(...args), delay);
   };
-}
+                                                                                                }

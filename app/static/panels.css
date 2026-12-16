@@ -674,6 +674,48 @@ html[data-theme="editorial"] .rank-row {
   font-size: 10px;
   color: var(--muted);
   letter-spacing: 0.04em;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.rank-tag {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 1px 5px;
+  line-height: 1.4;
+}
+
+.rank-tag-found {
+  color: var(--ink);
+  border-color: var(--line-strong);
+  border-style: dashed;
+}
+
+.rank-share {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--ink);
+  letter-spacing: 0.02em;
+}
+
+html[data-theme="editorial"] .rank-row.is-discovered {
+  border-left: 1px dashed var(--line-strong);
+  padding-left: 12px;
+}
+
+html[data-theme="editorial"] .rank-row.is-discovered .rank-address {
+  color: var(--muted);
+}
+
+.rank-row.is-discovered .rank-address {
+  color: var(--muted);
 }
 
 .rank-drivers {
@@ -718,6 +760,79 @@ html[data-theme="editorial"] .rank-row {
   font-size: 10.5px;
   line-height: 1.5;
   color: var(--muted);
+}
+
+.discovery {
+  display: grid;
+  gap: 5px;
+  padding: 12px 14px;
+  background: var(--card-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+html[data-theme="editorial"] .discovery {
+  background: transparent;
+  border: 0;
+  border-left: 2px solid var(--line-strong);
+  border-radius: 0;
+  padding: 2px 0 2px 16px;
+}
+
+.discovery-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.discovery .eyebrow {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--label-spacing);
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.discovery-count {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+}
+
+.discovery-note {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+.discovered {
+  display: grid;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.discovered-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.discovered .eyebrow {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--label-spacing);
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.discovered-count {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--ink);
 }
 
 /* --------------------------------------------------------------- updates */
@@ -807,4 +922,63 @@ html[data-theme="editorial"] .rank-row {
 
   .toolbar { flex-wrap: wrap; gap: 8px; }
   .toolbar-actions { width: 100%; justify-content: flex-start; }
+}
+
+.list-count {
+  margin: 6px 0 0;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+/* ------------------------------------------------- plain summary, plain words */
+
+.plain-summary {
+  margin: 0;
+  padding: 14px 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.plain-summary p {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+
+.rank-tech {
+  margin-top: 2px;
+}
+
+.rank-tech summary {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+}
+
+.rank-tech summary::-webkit-details-marker {
+  display: none;
+}
+
+.rank-tech summary::before {
+  content: "+ ";
+}
+
+.rank-tech[open] summary::before {
+  content: "\2212 ";
+}
+
+.rank-tech summary:hover {
+  color: var(--ink);
+}
+
+.rank-tech .rank-drivers {
+  display: block;
+  margin-top: 4px;
 }
