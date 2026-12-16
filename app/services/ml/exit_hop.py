@@ -25,6 +25,7 @@ def resolve_exit_hop(
     target: str,
     exchange_addresses: frozenset[str] = frozenset(),
     protocol_addresses: frozenset[str] = frozenset(),
+    burn_addresses: frozenset[str] = frozenset(),
     max_skipped: int = 10,
 ) -> ExitHop | None:
     """Return the first non-infrastructure hop out of ``target``, or None."""
@@ -34,7 +35,13 @@ def resolve_exit_hop(
 
     target_key = target.lower()
     token_contracts = {event.contract_address.lower() for event in events}
-    excluded = set(exchange_addresses) | set(protocol_addresses) | token_contracts | BURN_ADDRESSES
+    excluded = (
+        set(exchange_addresses)
+        | set(protocol_addresses)
+        | token_contracts
+        | BURN_ADDRESSES
+        | {address.lower() for address in burn_addresses}
+    )
 
     skipped: list[str] = []
     outgoing = sorted(
