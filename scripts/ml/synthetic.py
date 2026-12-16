@@ -38,6 +38,7 @@ sys.path.insert(0, str(ROOT))
 
 from app.models.schemas import DecodedTransferEvent  # noqa: E402
 from app.services.ml.features import build_profiles  # noqa: E402
+from scripts.ml.dataset import busiest_window  # noqa: E402
 
 TOKEN = "0x" + "d" * 40
 OTHER_TOKEN = "0x" + "e" * 40
@@ -328,7 +329,19 @@ def parameters_from(real_rows: list[dict]) -> dict:
     }
 
 
-def generate(real_rows: list[dict], *, per_typology: int = 40, seed: int = SEED) -> list[dict]:
+# How much history a simulated wallet has lived through, against how much of it
+# the window sees. A processor's 400 transfers are a sliver of 400,000; an
+# ordinary wallet's 40 are all of them. Absolute counts cannot say that; the
+# ratio can.
+LIFETIME = {
+    "payment_processor": 400_000,
+    "exchange_hot_wallet": 1_000_000,
+    "bridge": 50_000,
+    "retail_trader": 600,
+}
+
+
+def generate(real_rows: list[dict], *, per_typology: int = 40, seed: int = SEED, window_blocks: int = 5) -> list[dict]:
     """Build synthetic feature rows: one row per simulated wallet."""
 
     params = parameters_from(real_rows)
@@ -338,7 +351,16 @@ def generate(real_rows: list[dict], *, per_typology: int = 40, seed: int = SEED)
         generator = GENERATORS[typology.name]
         for index in range(per_typology):
             events, target = generator(rng, params)
-            profiles = build_profiles(events)
+            observed = len([event for event in events if event.from_address == target or event.to_address == target])
+            lifetime = LIFETIME.get(typology.name, max(observed, int(observed * rng.uniform(1.0, 2.0))))
+            span = [event.block_number for event in events]
+            full_age = (max(span) - min(span)) * 12.0 / 86_400.0 if span else 0.0
+            events = busiest_window(events, window_blocks)
+            profiles = build_profiles(
+                events,
+                lifetime_transfers={target.lower(): lifetime},
+                account_age_days={target.lower(): full_age},
+            )
             profile = profiles.get(target.lower())
             if profile is None or profile.event_count < 3:
                 continue
