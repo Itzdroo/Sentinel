@@ -21,6 +21,7 @@ from app.services.feature_store import FeatureStore
 from app.services.graph_builder import GraphConstructionFactory
 from app.services.heuristics import ForensicsHeuristicsEngine
 from app.services.ml import MlRiskEngine
+from app.services.wallet_history import HistoryBudget, WalletHistoryCache, WalletHistoryProvider
 from app.services.ingestion import IngestionEngine
 from app.services.persistence import AnalysisCache, provider_fingerprint
 from app.services.reporting import UseCaseReportBuilder
@@ -47,6 +48,10 @@ class FlowAnalyzer:
         self.heuristics = ForensicsHeuristicsEngine()
         self.feature_store = FeatureStore(self.heuristics)
         self.ml_risk = MlRiskEngine()
+        self.wallet_history = WalletHistoryProvider(
+            WalletHistoryCache(APP_DIR.parent / "data" / "wallet_history.sqlite3"),
+            budget=HistoryBudget(pages=self.settings.ml_history_pages),
+        )
         self.report_builder = UseCaseReportBuilder()
         self.serializer = D3PayloadSerializer()
         self._clients: dict[str, Any] = {}
@@ -149,6 +154,7 @@ class FlowAnalyzer:
         )
         metadata = AnalysisMetadata(
             chain=request.chain,
+            history_provider=self.wallet_history,
             target=request.target,
             target_type=request.target_type,
             analysis_profile=request.analysis_profile,
@@ -184,6 +190,7 @@ class FlowAnalyzer:
             },
             narrow_block_window=request.narrow_block_window,
             chain=request.chain,
+            history_provider=self.wallet_history,
         )
         if payload.ml_risk and payload.ml_risk.exit_hop:
             hop = payload.ml_risk.exit_hop
