@@ -234,9 +234,11 @@ class MlRiskEngine:
             exit_hop=exit_hop,
             ranking=ranking,
             discovery_ranking=discovery_ranking,
-            wallets_scored=len(profiles),
+            wallets_scored=len(traced_rows),
             discovered_wallets=len(trail.flow_share) if trail is not None else 0,
-            discovery_note=trail.note() if trail is not None else None,
+            discovery_note=(
+                trail.note(ranked=len(discovery_ranking)) if trail is not None else None
+            ),
             note=_note(exit_hop, len(ranking), self.model, len(findings)),
         )
 
