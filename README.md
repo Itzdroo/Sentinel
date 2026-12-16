@@ -2,11 +2,11 @@
 
 Cupel traces stolen crypto and tells an investigator where it went.
 
-> The project was called Sentinel until 16 Dec 2026. The repository was renamed, GitHub redirects the old links, and the old demo address still runs until the new one is in place.
+> The project was called Sentinel until 16 Dec 2026. The repository was renamed (GitHub redirects the old links) and the demo moved from `sentinel-avfp.onrender.com` to `cupel.onrender.com`.
 
 Give it an Ethereum address and a block range. It pulls every token and NFT transfer in that window, draws the money flow, runs rule checks, ranks the wallets downstream of the theft, and writes a report that a cyber-crime cell, a lawyer or a compliance team can hand to someone else.
 
-Live demo: <https://sentinel-avfp.onrender.com/> (free tier, it sleeps when idle, first load takes about a minute)
+Live demo: <https://cupel.onrender.com/> (free tier, it sleeps when idle, first load takes about a minute)
 
 ## What it does
 
@@ -125,7 +125,7 @@ A first request that produces everything, including the risk panel:
 
 ## Run it on the demo
 
-<https://sentinel-avfp.onrender.com/> is the `case-tools` branch, deployed by Render on every push to that branch.
+<https://cupel.onrender.com/> is the `case-tools` branch, deployed by Render on every push to that branch.
 
 - Free tier: the instance sleeps when nobody is using it. The first load can take a minute, and a request may time out while it wakes.
 - The demo banner on the page is not decoration: the instance is shared, analyses are not private, and stored data can be wiped.
