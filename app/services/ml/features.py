@@ -5,6 +5,12 @@ already consumes, so scoring a case never fetches chain data a second time.
 Every feature is either a ratio or a log-scaled count, which keeps the vector
 comparable across cases of very different size (the public deployment scans a
 five-block window).
+
+Only behaviour measured on the wallet's own transfers goes into the score.
+Rule findings and exchange touchpoints are reported next to the score as
+separate evidence: folding a rule flag into the model would count the same
+signal twice, and a rule the investigator can already read needs no learned
+weight behind it.
 """
 
 from __future__ import annotations
@@ -13,10 +19,10 @@ import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
-from app.models.schemas import AnomalyFinding, DecodedTransferEvent
+from app.models.schemas import DecodedTransferEvent
 
 
-FEATURE_SCHEMA_VERSION = "sentinel.ml.v1"
+FEATURE_SCHEMA_VERSION = "sentinel.ml.v2"
 MAX_RATIO = 10.0
 
 # Ordered (name, plain-language label). The order is part of the model-file
@@ -29,23 +35,16 @@ FEATURE_SPECS: tuple[tuple[str, str], ...] = (
     ("activity_volume", "number of transfers"),
     ("one_off_counterparty_ratio", "share of one-off counterparties"),
     ("value_retention", "value kept vs value moved"),
-    ("rule_anomaly", "sits on a rule finding"),
-    ("splitter_pattern", "splitter/mixer pattern"),
-    ("bridge_pattern", "bridge interaction"),
-    ("flash_loan_pattern", "flash-loan pattern"),
-    ("exchange_touchpoint", "touches an exchange"),
+    ("token_breadth", "distinct tokens moved"),
+    ("active_span", "blocks between first and last transfer"),
+    ("burst_ratio", "share of transfers inside one short window"),
+    ("top_recipient_share", "share of value sent to one recipient"),
+    ("roundtrip_ratio", "share of counterparties that sent and received"),
+    ("sender_only_share", "share of counterparties that only sent"),
 )
 
 FEATURE_NAMES: tuple[str, ...] = tuple(name for name, _ in FEATURE_SPECS)
 FEATURE_LABELS: dict[str, str] = dict(FEATURE_SPECS)
-
-# Findings that map onto a boolean feature. Findings without an entry still set
-# ``rule_anomaly`` so a wallet is never invisible to the model.
-FINDING_FLAGS: dict[str, str] = {
-    "splitter_mixer": "splitter_pattern",
-    "bridge_activity": "bridge_pattern",
-    "flash_loan": "flash_loan_pattern",
-}
 
 
 @dataclass
@@ -66,8 +65,6 @@ def build_profiles(
     events: list[DecodedTransferEvent],
     *,
     narrow_block_window: int = 2,
-    exchange_addresses: frozenset[str] = frozenset(),
-    findings: list[AnomalyFinding] | None = None,
 ) -> dict[str, WalletProfile]:
     """Build a profile per wallet that appears in the traced events."""
 
@@ -76,38 +73,45 @@ def build_profiles(
 
     total_in: dict[str, float] = defaultdict(float)
     total_out: dict[str, float] = defaultdict(float)
-    counterparties: dict[str, Counter[str]] = defaultdict(Counter)
+    sent_to: dict[str, Counter[str]] = defaultdict(Counter)
+    received_from: dict[str, Counter[str]] = defaultdict(Counter)
     event_count: dict[str, int] = defaultdict(int)
     blocks: dict[str, list[int]] = defaultdict(list)
     tx_hashes: dict[str, list[str]] = defaultdict(list)
     outgoing: dict[str, list[tuple[int, int, str]]] = defaultdict(list)
     block_in: dict[tuple[str, int], float] = defaultdict(float)
     block_out: dict[tuple[str, int], float] = defaultdict(float)
+    tokens: dict[str, set[str]] = defaultdict(set)
 
     for event in events:
         sender = event.from_address.lower()
         recipient = event.to_address.lower()
+        token = event.contract_address.lower()
         total_out[sender] += event.amount
         total_in[recipient] += event.amount
-        counterparties[sender][recipient] += 1
         event_count[sender] += 1
         blocks[sender].append(event.block_number)
         tx_hashes[sender].append(event.tx_hash)
+        tokens[sender].add(token)
         outgoing[sender].append((event.block_number, event.log_index, recipient))
         block_out[(sender, event.block_number)] += event.amount
         block_in[(recipient, event.block_number)] += event.amount
         if recipient != sender:
-            counterparties[recipient][sender] += 1
+            sent_to[sender][recipient] += 1
+            received_from[recipient][sender] += 1
             event_count[recipient] += 1
             blocks[recipient].append(event.block_number)
             tx_hashes[recipient].append(event.tx_hash)
+            tokens[recipient].add(token)
 
     profiles: dict[str, WalletProfile] = {}
     for address in sorted(set(total_in) | set(total_out)):
-        peers = counterparties[address]
+        peers = set(sent_to[address]) | set(received_from[address])
         unique_peers = len(peers)
         value_in = total_in[address]
         value_out = total_out[address]
+        both_ways = len(set(sent_to[address]) & set(received_from[address]))
+        sender_only = len(set(received_from[address]) - set(sent_to[address]))
         features = {
             "out_in_ratio": _ratio(value_out, value_in),
             "counterparty_breadth": round(math.log1p(unique_peers), 6),
@@ -115,16 +119,25 @@ def build_profiles(
             "same_block_ratio": _max_same_block_ratio(address, block_in, block_out, blocks[address]),
             "activity_volume": round(math.log1p(event_count[address]), 6),
             "one_off_counterparty_ratio": round(
-                sum(1 for seen in peers.values() if seen == 1) / unique_peers, 6
+                sum(
+                    1
+                    for peer in peers
+                    if sent_to[address][peer] + received_from[address][peer] == 1
+                )
+                / unique_peers,
+                6,
             )
             if unique_peers
             else 0.0,
             "value_retention": _ratio(min(value_in, value_out), max(value_in, value_out)),
-            "rule_anomaly": 0.0,
-            "splitter_pattern": 0.0,
-            "bridge_pattern": 0.0,
-            "flash_loan_pattern": 0.0,
-            "exchange_touchpoint": 1.0 if exchange_addresses & set(peers) else 0.0,
+            "token_breadth": round(math.log1p(len(tokens[address])), 6),
+            "active_span": round(math.log1p(max(blocks[address]) - min(blocks[address])), 6)
+            if blocks[address]
+            else 0.0,
+            "burst_ratio": _burst_ratio(outgoing.get(address, []), event_count[address], narrow_block_window),
+            "top_recipient_share": _top_share(sent_to[address], total_out[address]),
+            "roundtrip_ratio": round(both_ways / unique_peers, 6) if unique_peers else 0.0,
+            "sender_only_share": round(sender_only / unique_peers, 6) if unique_peers else 0.0,
         }
         profiles[address] = WalletProfile(
             address=address,
@@ -132,32 +145,36 @@ def build_profiles(
             total_in=value_in,
             total_out=value_out,
             event_count=event_count[address],
-            first_block=min(blocks[address]),
-            last_block=max(blocks[address]),
+            first_block=min(blocks[address]) if blocks[address] else None,
+            last_block=max(blocks[address]) if blocks[address] else None,
             tx_hashes=list(dict.fromkeys(tx_hashes[address])),
         )
-
-    _apply_findings(profiles, findings or [])
     return profiles
-
-
-def _apply_findings(profiles: dict[str, WalletProfile], findings: list[AnomalyFinding]) -> None:
-    for finding in findings:
-        flag = FINDING_FLAGS.get(finding.type)
-        addresses = {finding.node} if finding.node else set()
-        addresses.update(finding.path)
-        for address in addresses:
-            profile = profiles.get(address.lower())
-            if profile is None:
-                continue
-            profile.features["rule_anomaly"] = 1.0
-            if flag:
-                profile.features[flag] = 1.0
 
 
 def _ratio(numerator: float, denominator: float) -> float:
     # Clipped so one dust transfer cannot dominate a wallet's vector.
     return round(min(numerator / denominator, MAX_RATIO), 6) if denominator else 0.0
+
+
+def _top_share(sent: Counter[str], total_out: float) -> float:
+    if not sent or not total_out:
+        return 0.0
+    return round(max(sent.values()) / sum(sent.values()), 6)
+
+
+def _burst_ratio(outgoing: list[tuple[int, int, str]], total: int, narrow_block_window: int) -> float:
+    if not total or not outgoing:
+        return 0.0
+    counts = Counter(block for block, _, _ in outgoing)
+    ordered = sorted(counts)
+    widest = 0
+    for index, block in enumerate(ordered):
+        window = sum(
+            counts[later] for later in ordered[index:] if 0 <= later - block <= narrow_block_window
+        )
+        widest = max(widest, window)
+    return round(widest / total, 6)
 
 
 def _max_fanout(outgoing: list[tuple[int, int, str]], narrow_block_window: int) -> int:

@@ -29,7 +29,6 @@ from app.services.ml.model import Driver, RiskModel
 
 MODEL_PATH = APP_DIR / "data" / "ml" / "risk_model.json"
 MAX_DRIVERS = 3
-HIGH_BAND = 0.75
 MAX_RANKED = 25
 
 
@@ -67,12 +66,7 @@ class MlRiskEngine:
             exchange_addresses=exchange_addresses,
             protocol_addresses=protocol_addresses,
         )
-        profiles = build_profiles(
-            events,
-            narrow_block_window=narrow_block_window,
-            exchange_addresses=exchange_addresses,
-            findings=findings,
-        )
+        profiles = build_profiles(events, narrow_block_window=narrow_block_window)
         excluded = (
             set(exchange_addresses)
             | set(protocol_addresses)
@@ -104,7 +98,7 @@ class MlRiskEngine:
                 rank=index,
                 address=address,
                 score=score,
-                band=_band(score),
+                band=_band(score, self.model),
                 hops_from_exit_hop=hops,
                 drivers=[
                     MlRiskDriver(
@@ -132,7 +126,7 @@ class MlRiskEngine:
             exit_hop=exit_hop,
             ranking=ranking,
             wallets_scored=len(profiles),
-            note=_note(exit_hop, len(ranking)),
+            note=_note(exit_hop, len(ranking), self.model, len(findings)),
         )
 
 
@@ -153,10 +147,10 @@ def _hops_from(graph: nx.DiGraph, node_lookup: dict[str, str], source: str, addr
     return max(1, math.ceil(edges / 2))
 
 
-def _band(score: float) -> str:
-    if score >= HIGH_BAND:
+def _band(score: float, model: RiskModel) -> str:
+    if score >= model.high_band:
         return "high"
-    if score >= 0.5:
+    if score >= model.medium_band:
         return "medium"
     return "low"
 
@@ -173,13 +167,20 @@ def _format_value(driver: Driver) -> str:
     return f"{driver.value:g}"
 
 
-def _note(exit_hop: ExitHop | None, ranked: int) -> str:
+def _note(exit_hop: ExitHop | None, ranked: int, model: RiskModel, findings: int) -> str:
+    parts: list[str] = []
     if exit_hop is None:
-        return (
+        parts.append(
             "No exit hop found: every transfer out of the traced wallet landed on an exchange, "
             "a token contract or a known protocol. The ranking covers the whole case instead."
         )
-    return (
-        f"{ranked} wallet(s) ranked downstream of the exit hop. Scores use the rule findings and "
-        "graph structure already computed for this case, and each entry lists the features that drove it."
-    )
+    else:
+        parts.append(
+            f"{ranked} wallet(s) ranked downstream of the exit hop. Scores use only the transfer "
+            "behaviour of each wallet, and every entry lists the features that drove it."
+        )
+    if findings:
+        parts.append(f"{findings} rule finding(s) on this case are reported separately from the score.")
+    if model.caveat:
+        parts.append(model.caveat)
+    return " ".join(parts)

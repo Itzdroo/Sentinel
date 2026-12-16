@@ -15,41 +15,64 @@ findings the rule engine produced for that case.
 
 ## The model
 
-A logistic model over twelve wallet features: value out vs in, counterparty
-breadth, fan-out inside a short block window, same-block in-and-out, transfer
-volume, share of one-off counterparties, value kept vs moved, and boolean flags
-for rule findings and exchange touchpoints. The features are computed in
-`app/services/ml/features.py`, the same module used for training and scoring.
+A logistic model over standardised wallet behaviour: value out vs in,
+counterparty breadth, fan-out inside a short block window, same-block in and
+out, transfer volume, share of one-off counterparties, value kept vs moved,
+distinct tokens moved, active span, burst ratio, share of value sent to one
+recipient, share of counterparties that sent and received, share that only sent.
+The features are computed in `app/services/ml/features.py`, the same module used
+for training and scoring.
 
 The score is the intercept plus one term per feature, so a wallet's score can
 always be shown with the exact features that produced it. That is the point:
 an investigator has to defend a flag, so a score that cannot explain itself is
 not usable.
 
+Only behaviour measured on the wallet's own transfers enters the score. Rule
+findings and exchange touchpoints are reported next to the score as separate
+evidence, because folding a rule flag into the model would count one signal
+twice.
+
 ## What it is trained on
 
-`labelled_addresses.json` holds 120 wallets sampled from the public ScamSniffer
-scam/phishing blacklist, filtered to those with a real ERC-20 transfer history.
-`scripts/build_ml_dataset.py` rebuilds the feature data from the public
-Blockscout API and `scripts/train_risk_model.py` fits the model and writes
-`risk_model.json`.
+Two classes, both rebuilt from public data by `scripts/ml/`:
 
-**v1 is fitted on the positive class only.** Each feature's mean and spread
-across the labelled scam wallets defines the scam-wallet profile, and a wallet's
-score says how far above that profile it sits. There is no matched benign
-sample yet, so the weights are uniform and the score is a ranking signal, not a
-calibrated probability. The next step is a matched benign sample - exchange hot
-wallets and ordinary active wallets from the same block windows - so the model
-can be fitted on both classes and validated with a proper holdout.
+- **Scam and phishing wallets.** Sampled from the ScamSniffer public address
+  blacklist.
+- **Ordinary wallets.** Externally owned accounts sampled from blocks inside the
+  sampled scam wallets' own active periods, excluding contracts, named entities
+  and anything on a known list. Era-matched, so the model cannot learn "old
+  wallet" as a proxy for "scam wallet".
 
-Nothing here is trained on Sentinel's own cases. There are no solved cases yet.
+`scripts/ml/sources.py` downloads the label lists and records each one's URL,
+checksum and retrieval date. `scripts/ml/dataset.py` fetches each wallet's
+public ERC-20 transfer history from the Blockscout API, cached on disk, and
+writes one feature row per wallet.
+
+The label lists themselves are not committed: they are third-party data that
+changes under us, and one command regenerates them.
+
+**No Sentinel case has ever been used for training.** There are no solved cases
+yet. When there are, they get a separate evaluation, not a silent retrain.
+
+## Held-out evaluation and its limits
+
+`app/data/ml/MODEL_CARD.md` carries the holdout figures, the band cut-offs and
+the caveats that belong with them. Read it before quoting a number anywhere
+public. Two of its caveats matter most: the negative class is *assumed* benign
+rather than verified, and the model is fitted on an artificial 1:1 class
+balance, so the score is relative risk, not case prevalence.
 
 ## Retraining
 
 ```bash
-python scripts/build_ml_dataset.py --out /tmp/sentinel-ml-dataset.json
-python scripts/train_risk_model.py /tmp/sentinel-ml-dataset.json
+python scripts/ml/sources.py
+python scripts/ml/dataset.py --stage positives
+python scripts/ml/dataset.py --stage negatives
+python scripts/ml/dataset.py --stage external   # held-out cross-provider sets
+python scripts/ml/train.py
 ```
 
-`build_ml_dataset.py` reads `labelled_addresses.json`; the dataset file is a
-build artifact and is not committed.
+`train.py` writes a versioned artifact under `models/`, appends `models/manifest.json`,
+updates the deployed copy at `app/data/ml/risk_model.json`, and prints the holdout
+figures. Dataset and cache files are build artifacts and are not committed.

@@ -1,10 +1,15 @@
 """Loading and applying the risk model.
 
-The shipped model is a logistic regression over standardised wallet features.
-That is the whole reason the layer is explainable: a score is the intercept
-plus one term per feature, so each wallet's score can be reported together with
-the exact features that produced it. Scoring is plain arithmetic on the model
-JSON, so the runtime carries no ML dependency.
+The shipped model is a logistic regression over standardised wallet features,
+fitted on a labelled scam class and a matched ordinary-wallet class. That is the
+whole reason the layer is explainable: a score is the intercept plus one term
+per feature, so each wallet's score can be reported together with the exact
+features that produced it. Scoring is plain arithmetic on the model JSON, so
+the runtime carries no ML dependency.
+
+The artifact also carries the band cut-offs the score is read against and the
+caveat that belongs with it, so a deployed model cannot drift away from the
+words used to describe it.
 """
 
 from __future__ import annotations
@@ -45,6 +50,9 @@ class RiskModel:
     scales: dict[str, float]
     weights: dict[str, float]
     metrics: dict[str, float]
+    bands: dict[str, float]
+    caveat: str
+    dataset: dict
 
     @classmethod
     def load(cls, path: Path) -> "RiskModel":
@@ -83,7 +91,21 @@ class RiskModel:
             scales=scales,
             weights=weights,
             metrics={str(key): float(value) for key, value in (payload.get("metrics") or {}).items()},
+            bands={
+                str(key): float(value)
+                for key, value in (payload.get("bands") or {"high": 0.75, "medium": 0.5}).items()
+            },
+            caveat=str(payload.get("caveat", "")),
+            dataset=dict(payload.get("dataset") or {}),
         )
+
+    @property
+    def high_band(self) -> float:
+        return self.bands.get("high", 0.75)
+
+    @property
+    def medium_band(self) -> float:
+        return self.bands.get("medium", 0.5)
 
     def score(self, features: dict[str, float]) -> tuple[float, list[Driver]]:
         """Return (probability, drivers sorted by absolute contribution)."""
