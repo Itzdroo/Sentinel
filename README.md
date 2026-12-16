@@ -103,6 +103,8 @@ Settings are environment variables, read at startup:
 | `POLYGON_RPC_URL`, `BSC_RPC_URL`, `ARBITRUM_RPC_URL`, `BASE_RPC_URL` | unset | Additional chains; unset means the chain is disabled |
 | `MAX_BLOCK_RANGE` | `5` | Hard cap on blocks per request |
 | `ML_HISTORY_PAGES` | `2` | Pages of each ranked wallet's history fetched for scoring; `0` disables widening |
+| `ML_DISCOVERY_DEPTH` | `2` | Hops of outgoing transfers followed outwards from the case target; `0` disables discovery |
+| `ML_DISCOVERY_WALLETS` | `75` | Per-case cap on wallets fetched by discovery |
 | `BLOCK_CHUNK_SIZE` | `5000` | Log query size; large ranges split and retry automatically |
 | `MAX_TOTAL_LOGS` | `20000` | Ceiling on decoded logs per request |
 | `CACHE_ENABLED`, `CACHE_TTL_SECONDS` | `true`, `900` | SQLite result cache |
