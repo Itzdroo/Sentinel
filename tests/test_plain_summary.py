@@ -67,7 +67,9 @@ def sentences(text: str) -> list[str]:
 def test_it_says_what_left_the_wallet_and_when() -> None:
     case = [event(VICTIM, HOP, 12_500.0, 100)]
     text = summary_for(case, {HOP: [event(HOP, LEAF, 12_000.0, 101)]})
-    assert "Funds first left the traced wallet at block 100" in text
+    # A date leads and the block follows in brackets, for the auditor.
+    assert "Funds first left the traced wallet on " in text
+    assert "UTC (block 100)" in text
     assert "12,500 USDT" in text
     assert HOP[:6] in text
 
@@ -84,8 +86,11 @@ def test_it_says_where_the_trail_stops_and_what_it_does_not_cover() -> None:
     history = {HOP: [event(HOP, LEAF, 12_000.0, 101)]}
     text = summary_for(case, history)
     assert "The trail goes cold here" in text
-    assert "between blocks 100 and 101" in text
+    # The case window and the discovery lookback are two separate facts.
+    assert "The case itself traced 1 transfer at block 100" in text
     assert "anything outside that range is not in it" in text
+    assert "discovery read each wallet it followed back through its own history" in text
+    assert "as far as block 101" in text
 
 
 def test_it_flags_a_reused_ticker() -> None:
@@ -125,3 +130,22 @@ def test_it_says_so_when_nothing_left_the_wallet() -> None:
     assert assessment is not None
     assert assessment.exit_hop is None
     assert "No funds left the traced wallet inside this window" in assessment.plain_summary
+
+
+def test_it_pluralises_and_separates_thousands() -> None:
+    case = [
+        event(VICTIM, HOP, 12_500.0, 100),
+        event(VICTIM, HOP, 1_500.0, 101, log_index=1),
+        event(VICTIM, HOP, 500.0, 102, log_index=2),
+    ]
+    text = summary_for(case, {HOP: [event(HOP, LEAF, 12_000.0, 103)]})
+    assert "(s)" not in text
+    assert "3 transfers" in text
+
+
+def test_a_single_wallet_uses_the_singular() -> None:
+    case = [event(VICTIM, HOP, 12_500.0, 100)]
+    text = summary_for(case, {HOP: [event(HOP, LEAF, 12_000.0, 101)]})
+    assert "(s)" not in text
+    assert "1 transfer" in text
+    assert "1 wallet" in text
