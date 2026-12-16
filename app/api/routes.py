@@ -9,7 +9,7 @@ from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app.core.chains import describe_chains
-from app.services.analytics import EVENT_ANALYSIS, AnalyticsStore
+from app.services.analytics import EVENT_ANALYSIS, EVENT_TOKEN_CHECK, AnalyticsStore
 from app.core.exceptions import AnalyzerError
 from app.models.schemas import (
     AnalysisProfile,
@@ -26,6 +26,8 @@ from app.models.schemas import (
 )
 from app.services.complaint import build_complaint_package
 from app.services.pipeline import FlowAnalyzer
+from app.services.token_check import TokenChecker
+from app.services.token_identity import PROTECTED_TOKENS, chain_label
 from app.services.watchlist import WatchlistScanner
 
 
@@ -38,6 +40,10 @@ def get_analyzer(request: Request) -> FlowAnalyzer:
 
 def get_analytics(request: Request) -> AnalyticsStore:
     return request.app.state.analytics
+
+
+def get_token_checker(request: Request) -> TokenChecker:
+    return request.app.state.token_checker
 
 
 def require_admin(request: Request, key: str | None) -> None:
@@ -293,3 +299,57 @@ async def check_watchlist(analyzer: FlowAnalyzer = Depends(get_analyzer), _: Non
 @router.get("/watchlist/alerts", response_model=list[WatchlistAlert])
 def list_watchlist_alerts(analyzer: FlowAnalyzer = Depends(get_analyzer), _: None = Depends(require_not_demo)) -> list[WatchlistAlert]:
     return analyzer.watchlist.list_alerts()
+
+
+@router.get("/token-check")
+async def token_check(
+    address: str = Query(..., min_length=1, max_length=128),
+    chain: str = Query("ethereum"),
+    http_request: Request = None,
+    checker: TokenChecker = Depends(get_token_checker),
+    analytics: AnalyticsStore = Depends(get_analytics),
+) -> dict[str, object]:
+    """Free token identity check: is this contract the token its ticker claims?
+
+    Stateless and open on purpose. There is no case to load and no account to
+    make, because the people this is for - a complainant, a police officer
+    reading a screenshot, someone in a scam-report group - have an address and
+    nothing else. It stays available on the public demo instance for the same
+    reason.
+    """
+    try:
+        result = await run_in_threadpool(checker.check, chain, address)
+    except AnalyzerError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"message": exc.message, "details": exc.details},
+        ) from exc
+    visitor = None
+    if http_request is not None:
+        visitor = analytics.visitor_hash(
+            http_request.client.host if http_request.client else None,
+            http_request.headers.get("user-agent"),
+        )
+    analytics.safe_record_event(EVENT_TOKEN_CHECK, visitor_hash=visitor)
+    return result.to_payload()
+
+
+@router.get("/token-check/protected")
+def token_check_protected(chain: str | None = Query(None)) -> dict[str, object]:
+    """The contracts the check compares against, so the scope is public."""
+    entries = [token for token in PROTECTED_TOKENS if chain is None or token.chain == chain]
+    return {
+        "count": len(entries),
+        "tokens": [
+            {
+                "chain": token.chain,
+                "chain_display": chain_label(token.chain),
+                "address": token.address,
+                "symbol": token.symbol,
+                "name": token.name,
+                "decimals": token.decimals,
+                "note": token.note,
+            }
+            for token in entries
+        ],
+    }
