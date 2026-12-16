@@ -129,6 +129,24 @@ training still degrades the real holdout: with the window features the damage fe
 -0.036 ROC AUC, which is progress and still not good enough to ship. The v2 artifact remains the
 deployed model until a v3 run beats it on the real holdout.
 
+## Same-rows comparison: v0.2.0 against v0.3.0
+
+Two numbers from two samples are not a comparison, so both artifacts were scored on identical rows
+with an identical holdout (401 wallets, 225 scam, 121 held out):
+
+| Model | ROC AUC | PR AUC | Precision at 25 | Recall at 1% FPR | Brier |
+| --- | --- | --- | --- | --- | --- |
+| v0.2.0 (previous) | 0.9734 | 0.9726 | 0.96 | 0.397 | 0.0736 |
+| v0.3.0 | 0.9770 | 0.9798 | 1.00 | 0.574 | 0.0459 |
+
+The AUC difference is inside the noise of a 121-wallet holdout. What is not noise: recall at a 1%
+false-positive rate rises from 0.397 to 0.574, precision at 25 reaches 1.00, and the Brier score
+improves from 0.074 to 0.046, which means the scores are better calibrated as well as better ranked.
+
+Note what this also shows: v0.2.0 scores 0.973 here against the 0.872 it reported on its own sample.
+Most of the apparent improvement between releases is the sample, not the model. The same-rows table is
+the only honest before-and-after, and it is the one to quote.
+
 ## Window width, not the ratio: what the ablation and the sweep say
 
 Two experiments, run separately, because changing both at once is what produced the earlier confusing
