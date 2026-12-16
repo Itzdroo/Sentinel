@@ -319,7 +319,7 @@ function renderMlRisk(ml) {
   list.replaceChildren(...(ml.ranking || []).map((row) => renderRankRow(row)));
   renderCap("#ml-ranking-count", (ml.ranking || []).length, ml.wallets_scored, "traced");
   renderDiscoveryRanking(ml);
-  note.textContent = `Ranking signal, not a probability. ${ml.note}`;
+  note.textContent = `Ranking signal, not a probability. ${plainWording(ml.note)}`;
 }
 
 // Both lists are capped, so say when one is: a reader counting rows against the note
@@ -427,6 +427,29 @@ function renderPlainSummary(ml) {
   text.textContent = summary;
 }
 
+// Counts read as words on the page: "7 wallet(s)" and "rule finding(s)" are machine
+// plurals. This only rewrites the count and the technical term in copy the assessment
+// generates, and leaves anything it does not recognise untouched.
+const COUNT_NOUNS = [
+  "wallet",
+  "rule finding",
+  "transfer",
+  "contract",
+  "different token contract",
+  "recipient",
+  "candidate",
+];
+
+function plainWording(text) {
+  let out = String(text || "");
+  for (const noun of COUNT_NOUNS) {
+    const pattern = new RegExp(`(\\d+)\\s+${noun.replace(/ /g, "\\s+")}\\(s\\)`, "g");
+    out = out.replace(pattern, (_, count) => `${count} ${noun}${Number(count) === 1 ? "" : "s"}`);
+  }
+  out = out.replace(/\bexit hop\b/g, "first hop out");
+  return out;
+}
+
 function renderDiscovery(ml) {
   const block = document.querySelector("#ml-discovery");
   const text = document.querySelector("#ml-discovery-note");
@@ -438,7 +461,7 @@ function renderDiscovery(ml) {
     return;
   }
   block.hidden = false;
-  text.textContent = sentence;
+  text.textContent = plainWording(sentence);
 }
 
 function formatShare(value) {
@@ -1546,7 +1569,7 @@ function buildReportHtml(payload) {
   const discoveryBlock = ml && ml.discovery_note
     ? `<div class="discovery">
          <div class="discovery-label">Discovery${Number(ml.discovered_wallets || 0) ? ` &middot; ${Number(ml.discovered_wallets)} wallet${Number(ml.discovered_wallets) === 1 ? "" : "s"} added` : ""}</div>
-         <p>${escapeHtml(ml.discovery_note)}</p>
+         <p>${escapeHtml(plainWording(ml.discovery_note))}</p>
        </div>`
     : "";
 
@@ -1731,6 +1754,7 @@ function buildReportHtml(payload) {
     ${list(metadata.warnings, "No warnings.")}
 
     <div class="caveat">
+      ${ml && ml.note ? `<p>${escapeHtml(plainWording(ml.note))}</p>` : ""}
       Wallet scores rank suspects for triage. They are a ranking signal, not a probability, and each score
       lists the features that produced it. Rule findings are the substantiated evidence.
     </div>
@@ -1870,4 +1894,4 @@ function debounce(callback, delay) {
     window.clearTimeout(timeoutId);
     timeoutId = window.setTimeout(() => callback(...args), delay);
   };
-        }
+}
