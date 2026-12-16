@@ -21,6 +21,7 @@ from app.services.graph_builder import GraphConstructionFactory
 from app.services.heuristics import ForensicsHeuristicsEngine
 from app.services.ml import MlRiskEngine
 from app.services.wallet_history import HistoryBudget, WalletHistoryCache, WalletHistoryProvider
+from app.services.discovery import DiscoveryBudget, ExpansionDiscovery
 from app.services.ingestion import IngestionEngine
 from app.services.persistence import AnalysisCache, provider_fingerprint
 from app.services.reporting import UseCaseReportBuilder
@@ -49,6 +50,13 @@ class FlowAnalyzer:
         self.wallet_history = WalletHistoryProvider(
             WalletHistoryCache(APP_DIR.parent / "data" / "wallet_history.sqlite3"),
             budget=HistoryBudget(pages=self.settings.ml_history_pages),
+        )
+        self.discovery = ExpansionDiscovery(
+            self.wallet_history,
+            budget=DiscoveryBudget(
+                depth=self.settings.ml_discovery_depth,
+                wallets=self.settings.ml_discovery_wallets,
+            ),
         )
         self.report_builder = UseCaseReportBuilder()
         self.serializer = D3PayloadSerializer()
@@ -170,6 +178,7 @@ class FlowAnalyzer:
             },
             narrow_block_window=request.narrow_block_window,
             history_provider=self.wallet_history,
+            discovery=self.discovery,
         )
         if payload.ml_risk and payload.ml_risk.exit_hop:
             hop = payload.ml_risk.exit_hop
