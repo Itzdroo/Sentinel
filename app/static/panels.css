@@ -931,3 +931,54 @@ html[data-theme="editorial"] .discovery {
   letter-spacing: 0.06em;
   color: var(--muted);
 }
+
+/* ------------------------------------------------- plain summary, plain words */
+
+.plain-summary {
+  margin: 0;
+  padding: 14px 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.plain-summary p {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+
+.rank-tech {
+  margin-top: 2px;
+}
+
+.rank-tech summary {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+}
+
+.rank-tech summary::-webkit-details-marker {
+  display: none;
+}
+
+.rank-tech summary::before {
+  content: "+ ";
+}
+
+.rank-tech[open] summary::before {
+  content: "\2212 ";
+}
+
+.rank-tech summary:hover {
+  color: var(--ink);
+}
+
+.rank-tech .rank-drivers {
+  display: block;
+  margin-top: 4px;
+}
