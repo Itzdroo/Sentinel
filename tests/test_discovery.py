@@ -423,3 +423,35 @@ def test_discovery_is_ordered_by_flow_not_by_score() -> None:
     assert assessment.discovery_ranking[0].address == LEAF.lower()
     assert all(row.discovered for row in assessment.discovery_ranking)
     assert all(not row.discovered for row in assessment.ranking)
+
+
+def test_the_threshold_reads_the_wallets_own_share_not_the_case_weight() -> None:
+    """A wallet carrying a minor token must not be pruned by the weighting."""
+
+    case = [
+        event(VICTIM, HOP, 100.0, 1),
+        event_on(OTHER_TOKEN, VICTIM, HOP, 10.0, 2, log_index=1),
+        event_on(OTHER_TOKEN, VICTIM, HOP, 10.0, 3, log_index=2),
+        event_on(OTHER_TOKEN, VICTIM, HOP, 10.0, 4, log_index=3),
+        event_on(OTHER_TOKEN, VICTIM, HOP, 10.0, 5, log_index=4),
+    ]
+    provider = StubProvider(
+        {
+            HOP: [
+                event_on(TOKEN, HOP, LEAF, 5.0, 6),  # all of the dust token
+                event_on(OTHER_TOKEN, HOP, FAR, 40.0, 7, log_index=1),  # all of the main one
+            ]
+        }
+    )
+    trail = ExpansionDiscovery(provider, DiscoveryBudget(depth=2, wallets=10, min_share=0.5)).expand(
+        case, VICTIM
+    )
+
+    # Both children received 100% of their token, so both pass a 50% threshold even
+    # though LEAF's case-weighted share is only 0.2.
+    assert LEAF in trail.flow_share
+    assert FAR in trail.flow_share
+    assert trail.flow_share[LEAF] == pytest.approx(1.0)
+    assert trail.flow_weight[LEAF] == pytest.approx(0.2)
+    assert trail.flow_weight[FAR] == pytest.approx(0.8)
+    assert (LEAF, COLD_THRESHOLD) not in trail.cold
