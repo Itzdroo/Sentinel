@@ -13,6 +13,7 @@ from app.core.config import STATIC_DIR, Settings
 from app.core.logging_config import configure_structured_logging, request_id_context
 from app.services.analytics import EVENT_VISIT, AnalyticsStore
 from app.services.pipeline import FlowAnalyzer
+from app.services.token_check import TokenChecker
 
 
 logger = logging.getLogger(__name__)
@@ -29,6 +30,7 @@ def create_app() -> FastAPI:
         app = FastAPI(title="Cupel", version="0.1.0")
     app.state.settings = settings
     app.state.analyzer = FlowAnalyzer(settings)
+    app.state.token_checker = TokenChecker(settings)
     app.state.analytics = AnalyticsStore(
         database_url=settings.database_url,
         sqlite_path=settings.analytics_db_path,
@@ -90,6 +92,12 @@ def create_app() -> FastAPI:
             ),
         )
         return FileResponse(STATIC_DIR / "index.html")
+
+    @app.get("/check", include_in_schema=False)
+    def token_check_page() -> FileResponse:
+        # Deliberately not counted as a visit: the metric that matters for this
+        # page is checks run, which the API records.
+        return FileResponse(STATIC_DIR / "check.html")
 
     return app
 
