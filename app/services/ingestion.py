@@ -18,7 +18,7 @@ class IngestionEngine:
     def fetch(self, request: AnalyzeRequest, client: EthereumClient) -> IngestionResult:
         from_block, to_block = client.resolve_block_range(request.from_block, request.to_block)
         range_warnings: list[str] = []
-        cap = client.settings.max_block_range
+        cap = client.max_block_range
         requested = to_block - from_block + 1
         if requested > cap:
             # Wide ranges make free-tier RPC providers reject the log fetch.
@@ -32,7 +32,7 @@ class IngestionEngine:
             logs = client.get_transfer_logs_for_transaction(request.target)
             for log in logs:
                 log["analysisDepth"] = 0
-            return IngestionResult(raw_logs=logs)
+            return IngestionResult(raw_logs=logs, warnings=_client_warnings(client))
         result = self._trace_address(
             client=client,
             root_address=request.target,
@@ -41,7 +41,7 @@ class IngestionEngine:
             max_depth=min(request.max_depth, 4),
             max_logs=request.max_total_logs or client.settings.max_total_logs,
         )
-        result.warnings = range_warnings + result.warnings
+        result.warnings = range_warnings + result.warnings + _client_warnings(client)
         return result
 
     def _trace_address(
@@ -54,7 +54,7 @@ class IngestionEngine:
         max_depth: int,
         max_logs: int,
     ) -> IngestionResult:
-        root = client.checksum_address(root_address)
+        root = client.normalize_address(root_address)
         queue: deque[tuple[str, int]] = deque([(root, 0)])
         seen_addresses: set[str] = set()
         queued_addresses: set[str] = {root.lower()}
@@ -71,7 +71,7 @@ class IngestionEngine:
             address_key = address.lower()
             if address_key in seen_addresses:
                 continue
-            if len(seen_addresses) >= client.settings.max_trace_addresses:
+            if len(seen_addresses) >= client.max_trace_addresses:
                 warnings.append("trace address cap reached; results are truncated")
                 break
             seen_addresses.add(address_key)
@@ -94,6 +94,11 @@ class IngestionEngine:
 
         logs = sorted(seen_logs.values(), key=lambda item: (int(item["blockNumber"]), int(item["logIndex"])))
         return IngestionResult(raw_logs=logs[:max_logs], warnings=warnings)
+
+
+def _client_warnings(client: object) -> list[str]:
+    take = getattr(client, "take_warnings", None)
+    return list(take()) if callable(take) else []
 
 
 def remember_log(seen_logs: dict[tuple[str, int], dict[str, Any]], tx_hash: str, log_index: int, log: dict[str, Any]) -> None:
