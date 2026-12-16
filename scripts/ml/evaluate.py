@@ -58,6 +58,17 @@ def describe(name: str, scores: np.ndarray, model: RiskModel) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", default=str(DEPLOYED))
+    parser.add_argument(
+        "--include-censored",
+        action="store_true",
+        help="score wallets whose history ran past the fetch cap, as a false-positive probe",
+    )
+    parser.add_argument(
+        "--rows",
+        action="append",
+        default=[],
+        help="extra JSONL rows file to score, named by its stem (e.g. diagnostic-traders)",
+    )
     args = parser.parse_args()
     model = RiskModel.load(Path(args.model))
     print(f"model {model.version} bands high={model.high_band:.3f} medium={model.medium_band:.3f}")
@@ -83,6 +94,14 @@ def main() -> None:
         describe("holdout: ordinary", score_rows(model, holdout_ordinary), model),
     ]
 
+    if args.include_censored:
+        active = [
+            row
+            for row in load_rows([BUILD_DIR / "negatives-holders.jsonl"])
+            if row.get("censored")
+        ]
+        report.append(describe("holders: active end (censored)", score_rows(model, active), model))
+
     for source in ("etherscan_hack_alerts", "ofac_sanctions"):
         path = BUILD_DIR / f"external-{source}.jsonl"
         if not path.exists():
@@ -90,6 +109,18 @@ def main() -> None:
             continue
         external = [row for row in load_rows([path]) if not row.get("censored")]
         report.append(describe(f"external: {source}", score_rows(model, external), model))
+
+    for path_text in args.rows:
+        path = Path(path_text)
+        if not path.exists():
+            report.append({"set": f"file: {path.stem}", "n": 0})
+            continue
+        extra = [
+            row
+            for row in load_rows([path])
+            if args.include_censored or not row.get("censored")
+        ]
+        report.append(describe(f"file: {path.stem}", score_rows(model, extra), model))
 
     print(json.dumps(report, indent=2))
 

@@ -1,6 +1,6 @@
 # Risk model card
 
-Model `cupel-ml-risk` version **0.2.0**, feature schema `cupel.ml.v2`,
+Model `sentinel-ml-risk` version **0.2.0**, feature schema `sentinel.ml.v2`,
 trained 2026-12-15. The artifact that ships is `risk_model.json`; every version is kept
 under `models/` with its metrics in `models/manifest.json`.
 
@@ -67,9 +67,20 @@ which is what the two earlier versions were.
 
 **What is still wrong with it.** The negative class is one population: wallets that hold a token. The
 strongest feature is value retained versus value moved, and a legitimate wallet that moves value
-straight through - a trader, a payment processor, a bridge user - will look like a scam wallet to
-this model. That is a false-positive risk stated plainly, not a caveat to bury. The score ranks
-wallets for a human to look at; it does not decide anything.
+straight through - a trader, a payment processor, a bridge user - could look like a scam wallet to
+this model. That was a suspicion until it was measured, and the measurement is reassuring but not
+proof.
+
+**False positives on the active end.** The wallets dropped from training for running past the fetch
+cap are the busiest ordinary wallets in the sample, which is exactly the population most at risk of
+being flagged. Scored as a probe (127 wallets, none of them in training), they average 0.12 and only
+2.4% land in the high band, against 2.5% for the holdout's ordinary wallets and 43% for known scam
+wallets. Activity alone is not what pushes a wallet up the ranking.
+
+What that probe does not cover: a wallet that passes value through in a handful of large transfers -
+a payment processor, a bridge, an OTC desk - has a different shape from a busy retail trader, and
+nothing in this sample measures it. The score ranks wallets for a human to look at; it does not
+decide anything.
 
 **Not yet done.** No external source has been used to test it (Etherscan hack tags and OFAC sanctions
 are fetched and waiting), and 40 ordinary wallets in a holdout is still a small sample.
@@ -133,7 +144,7 @@ belongs to Dhruv, not to a pipeline default.
   and log counts, which keeps them comparable, but a five-block case window is not a 100-transfer
   history. Before these scores are used to compare wallets across cases, the features need
   recomputing inside a short block window and the ranking re-checked there.
-- **No Cupel case has ever been used for training.** There are no solved cases yet. When there
+- **No Sentinel case has ever been used for training.** There are no solved cases yet. When there
   are, they get a separate evaluation, not a silent retrain.
 
 ## Retraining
