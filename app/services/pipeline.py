@@ -56,6 +56,7 @@ class FlowAnalyzer:
             budget=DiscoveryBudget(
                 depth=self.settings.ml_discovery_depth,
                 wallets=self.settings.ml_discovery_wallets,
+                min_share=self.settings.ml_discovery_min_share,
             ),
         )
         self.report_builder = UseCaseReportBuilder()
