@@ -923,3 +923,11 @@ html[data-theme="editorial"] .discovery {
   .toolbar { flex-wrap: wrap; gap: 8px; }
   .toolbar-actions { width: 100%; justify-content: flex-start; }
 }
+
+.list-count {
+  margin: 6px 0 0;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
