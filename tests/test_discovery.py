@@ -187,3 +187,83 @@ def test_engine_marks_discovered_wallets_and_keeps_the_trace_separate() -> None:
     assert rows[LEAF.lower()].flow_share is not None
     assert widened.discovered_wallets >= 1
     assert widened.discovery_note and "Discovery followed the flow" in widened.discovery_note
+
+
+OTHER_TOKEN = "0x" + "e" * 40
+
+
+def event_on(contract: str, sender: str, recipient: str, amount: float, block: int, log_index: int = 0) -> DecodedTransferEvent:
+    base = event(sender, recipient, amount, block)
+    return base.model_copy(update={"contract_address": contract, "log_index": log_index})
+
+
+def test_two_tokens_to_one_child_cannot_double_the_share() -> None:
+    """The shape that returned 500: one child funded in two tokens used to sum to 1.1."""
+
+    case = [event(VICTIM, HOP, 100.0, 1)]
+    provider = StubProvider(
+        {
+            HOP: [
+                event_on(TOKEN, HOP, LEAF, 60.0, 2),
+                event_on(TOKEN, HOP, FAR, 40.0, 3, log_index=1),
+                event_on(OTHER_TOKEN, HOP, LEAF, 50.0, 4),
+                event_on(OTHER_TOKEN, HOP, FAR, 50.0, 5, log_index=1),
+            ]
+        }
+    )
+    trail = ExpansionDiscovery(provider, DiscoveryBudget(depth=2, wallets=10, min_share=0.0)).expand(
+        case, VICTIM
+    )
+
+    # Per token the children split the parent's share; across tokens a child keeps the
+    # larger of its shares rather than their sum, which used to give 1.1 here.
+    assert trail.flow_share[HOP] == pytest.approx(1.0)
+    assert trail.flow_share[LEAF] == pytest.approx(0.6)
+    assert trail.flow_share[FAR] == pytest.approx(0.5)
+    assert trail.flow_share[LEAF] <= trail.flow_share[HOP]
+    assert trail.flow_share[FAR] <= trail.flow_share[HOP]
+    assert all(share <= 1.0 for share in trail.flow_share.values())
+
+
+def test_no_share_exceeds_its_parent_across_a_multi_token_walk() -> None:
+    case = [event(VICTIM, HOP, 100.0, 1)]
+    provider = StubProvider(
+        {
+            HOP: [
+                event_on(TOKEN, HOP, LEAF, 60.0, 2),
+                event_on(TOKEN, HOP, FAR, 40.0, 3, log_index=1),
+                event_on(OTHER_TOKEN, HOP, LEAF, 100.0, 4),
+            ],
+            LEAF: [
+                event_on(TOKEN, LEAF, "0x" + "7" * 40, 60.0, 5),
+                event_on(OTHER_TOKEN, LEAF, "0x" + "7" * 40, 100.0, 6, log_index=1),
+            ],
+        }
+    )
+    trail = ExpansionDiscovery(provider, DiscoveryBudget(depth=3, wallets=10, min_share=0.0)).expand(
+        case, VICTIM
+    )
+
+    shares = trail.flow_share
+    assert shares[HOP] == pytest.approx(1.0)
+    # LEAF received all of the second token, so its share is 1.0, not 0.6 + 1.0.
+    assert shares[LEAF] == pytest.approx(1.0)
+    assert shares[FAR] == pytest.approx(0.4)
+    assert shares["0x" + "7" * 40] == pytest.approx(1.0)
+    assert max(shares.values()) <= 1.0
+    assert shares[LEAF] <= shares[HOP]
+    assert shares[FAR] <= shares[HOP]
+    assert shares["0x" + "7" * 40] <= shares[LEAF]
+
+
+def test_the_cold_trail_note_reads_as_one_sentence() -> None:
+    case = [event(VICTIM, HOP, 100.0, 1)]
+    provider = StubProvider({HOP: [event(HOP, LEAF, 95.0, 2)]})
+    trail = ExpansionDiscovery(provider, DiscoveryBudget(depth=1, wallets=10, min_share=0.0)).expand(
+        case, VICTIM
+    )
+    note = trail.note()
+    assert note is not None
+    assert note.startswith("Discovery followed the flow through 1 wallet(s) and added 1 transfer(s)")
+    assert "; the trail goes cold: " in note
+    assert not note.endswith(";;")
