@@ -102,12 +102,22 @@ class DiscoveryTrail:
     cold: list[tuple[str, str]] = field(default_factory=list)
     visited: list[str] = field(default_factory=list)
 
-    def note(self) -> str | None:
+    def note(self, ranked: int | None = None) -> str | None:
+        """One sentence, with the numbers the section actually shows.
+
+        ``ranked`` is how many discovered wallets made it into the ranked section, so
+        the sentence and the table cannot disagree: a wallet excluded from ranking (an
+        exit hop, a token contract) is counted in the walk and not in the section, and
+        a reader is told which is which.
+        """
+
         if not self.visited and not self.cold:
             return None
         parts = [f"Discovery followed the flow through {len(self.visited)} wallet(s)"]
+        if ranked is not None:
+            parts[0] += f" and ranks {ranked} of them"
         if self.events:
-            parts[0] += f" and added {len(self.events)} transfer(s) to the assessment"
+            parts[0] += f", adding {len(self.events)} transfer(s) to the assessment"
         counts: dict[str, int] = {}
         for _, reason in self.cold:
             counts[reason] = counts.get(reason, 0) + 1
