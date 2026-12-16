@@ -14,6 +14,7 @@ Usage:
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -63,6 +64,13 @@ def report(name: str, y_test: np.ndarray, scores: np.ndarray, *, explainable: st
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--write-card",
+        action="store_true",
+        help="rewrite the tree-comparison table in MODEL_CARD.md from these numbers",
+    )
+    args = parser.parse_args()
     X_train, y_train, X_test, y_test = data()
     print(f"train {len(y_train)} ({int(y_train.sum())} scam), holdout {len(y_test)} ({int(y_test.sum())} scam)")
 
@@ -127,6 +135,13 @@ def main() -> None:
         results.append({"model": "random forest", "skipped": "scikit-learn not installed"})
 
     print(json.dumps(results, indent=2))
+
+    if args.write_card:
+        from scripts.ml import card_tables
+
+        rows = [row for row in results if "skipped" not in row]
+        path = card_tables.write("tree_comparison", {"rows": rows})
+        print(f"wrote {path} and the tree-comparison table in the model card")
 
 
 if __name__ == "__main__":
