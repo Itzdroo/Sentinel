@@ -151,6 +151,11 @@ def main() -> None:
         action="store_true",
         help="sample negatives so their transfer-count spread matches the positives",
     )
+    parser.add_argument(
+        "--synthetic",
+        default="",
+        help="JSONL of simulated rows to add to the training half only (never the holdout)",
+    )
     args = parser.parse_args()
 
     positives = load_rows([BUILD_DIR / "positives.jsonl"])
@@ -175,6 +180,25 @@ def main() -> None:
     rows.sort(key=lambda row: row["address"])
     X, y = matrix(rows)
     train_idx, test_idx = M.stratified_split(y, HOLDOUT_FRACTION, HOLDOUT_SEED)
+    synthetic_rows: list[dict] = []
+    if args.synthetic:
+        synthetic_rows = [
+            row for row in load_rows([Path(args.synthetic)]) if row.get("synthetic") and not row.get("censored")
+        ]
+        print(f"synthetic: {len(synthetic_rows)} simulated rows, training half only")
+        X_syn, y_syn = matrix(synthetic_rows)
+        X = np.vstack([X, X_syn])
+        y = np.concatenate([y, y_syn])
+        train_idx = np.concatenate([train_idx, np.arange(len(rows), len(rows) + len(synthetic_rows))])
+    synthetic_note = ""
+    if synthetic_rows:
+        typologies = sorted({row.get("typology", "") for row in synthetic_rows})
+        synthetic_note = (
+            f" The training half also includes {len(synthetic_rows)} simulated wallets built from documented "
+            f"typologies ({', '.join(typologies)}): chain peeling, mixers, collection wallets, airdrop fan-out, "
+            "dispersal dust, round-trip funding, plus benign lookalikes (payment processor, bridge, exchange hot "
+            "wallet, retail trader). Simulations teach shape; they are not evidence, and the holdout is real data only."
+        )
     Z_train, means, scales = M.standardise(X[train_idx])
     Z_test = (X[test_idx] - means) / scales
     y_train, y_test = y[train_idx], y[test_idx]
@@ -212,8 +236,8 @@ def main() -> None:
         "bands": {"high": round(high_band, 6), "medium": round(medium_band, 6)},
         "trained_on": (
             f"{positives} wallets from the ScamSniffer public scam/phishing address blacklist against "
-            f"{len(rows) - positives} ordinary externally owned wallets sampled from Ethereum blocks inside "
-            "those scam wallets' own active periods, with public transfer histories read from the Blockscout API."
+            f"{len(rows) - positives} ordinary externally owned wallets sampled from token holder lists, with "
+            "public transfer histories read from the Blockscout API." + synthetic_note
         ),
         "caveat": (
             "Score is a probability fitted on a sampled 1:1 scam-versus-ordinary class balance, not on real "
@@ -243,6 +267,7 @@ def main() -> None:
             "train_roc_auc": in_sample["roc_auc"],
             "cv_roc_auc": round(float(cv_by_l2[l2]), 4),
             "l2": l2,
+            "synthetic_rows": len(synthetic_rows),
         },
         "dataset": {
             "hash": dataset_hash,
