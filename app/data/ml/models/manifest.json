@@ -3,22 +3,42 @@
     {
       "version": "0.2.0",
       "file": "risk_model-0.2.0.json",
-      "trained_at": "2026-12-15",
-      "feature_schema_version": "cupel.ml.v2",
-      "dataset_hash": "09d8f3a90edbb9a7",
-      "holdout_roc_auc": 0.8716,
-      "holdout_pr_auc": 0.9045,
+      "trained_at": "2026-12-16",
+      "feature_schema_version": "cupel.ml.v3",
+      "dataset_hash": "6ca2c1dc4bd09a89",
+      "holdout_roc_auc": 0.7784,
+      "holdout_pr_auc": 0.7768,
       "features": [
+        "window_share",
         "value_retention",
-        "burst_ratio",
-        "same_block_ratio",
-        "counterparty_breadth",
+        "roundtrip_ratio",
+        "activity_rate",
         "token_breadth",
-        "activity_volume"
+        "active_span",
+        "same_block_ratio",
+        "burst_ratio"
+      ]
+    },
+    {
+      "version": "0.3.0",
+      "file": "risk_model-0.3.0.json",
+      "trained_at": "2026-12-16",
+      "feature_schema_version": "cupel.ml.v3",
+      "dataset_hash": "6ca2c1dc4bd09a89",
+      "holdout_roc_auc": 0.7784,
+      "holdout_pr_auc": 0.7768,
+      "features": [
+        "window_share",
+        "value_retention",
+        "roundtrip_ratio",
+        "activity_rate",
+        "token_breadth",
+        "active_span",
+        "same_block_ratio",
+        "burst_ratio"
       ],
       "provisional": true,
-      "negatives": 135,
-      "negatives_source": "token holders (activity-diverse) plus censored block participants"
+      "note": "research artifact: lower holdout than v2, do not deploy"
     }
   ]
 }
