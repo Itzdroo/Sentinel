@@ -1,21 +1,29 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="editorial">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Smart Contract Flow Analyzer</title>
+    <link rel="stylesheet" href="/static/themes.css" />
     <link rel="stylesheet" href="/static/styles.css" />
+    <link rel="stylesheet" href="/static/panels.css" />
     <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js" defer></script>
     <script src="https://cdn.jsdelivr.net/npm/d3-sankey@0.12.3/dist/d3-sankey.min.js" defer></script>
     <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js" defer></script>
     <script src="/static/app.js" defer></script>
   </head>
   <body>
+    <div id="demo-banner" class="demo-banner" role="note" hidden>
+      Public demo: this is a shared, ephemeral instance. Analyses are not private and any saved data may be wiped at
+      any time. Do not enter real names, complaint references or case details.
+    </div>
     <header class="topbar">
       <div class="brand">
         <h1>Smart Contract Flow Analyzer</h1>
       </div>
-      <div class="status-pill" id="status-pill">Idle</div>
+      <div class="topbar-right">
+        <div class="status-pill" id="status-pill" hidden></div>
+      </div>
     </header>
 
     <main class="app-shell">
@@ -26,17 +34,20 @@
             <button type="button" class="feature-card" data-profile="defi_audit">
               <i data-lucide="route"></i>
               <strong>Smart Contract Behavior Analysis</strong>
-              <span>Reconstruct how routers, pools, and wallets behaved instead of only listing addresses.</span>
+              <span>Use this when you are reviewing a protocol or contract's own behaviour. The address you enter is the subject.</span>
+              <em class="profile-tag">Root is the subject</em>
             </button>
             <button type="button" class="feature-card active" data-profile="incident_response">
               <i data-lucide="bell-ring"></i>
               <strong>Automated Exploit Reconstruction</strong>
-              <span>Map the exploit path, suspicious wallets, and timeline so detectives can explain what happened.</span>
+              <span>Use this when funds were taken from an address you control. The address you enter is treated as the victim.</span>
+              <em class="profile-tag">Root is the victim</em>
             </button>
             <button type="button" class="feature-card" data-profile="compliance_reporting">
               <i data-lucide="clipboard-list"></i>
               <strong>DeFi Investigation Workflow</strong>
-              <span>Generate evidence-ready reports and heuristic clues for audits, compliance, and case review.</span>
+              <span>Use this when you are reviewing a wallet on behalf of an institution. The address you enter is the subject.</span>
+              <em class="profile-tag">Root is the subject</em>
             </button>
           </section>
 
@@ -56,12 +67,18 @@
 
           <div class="field-grid">
             <label>
+              <span>Chain</span>
+              <select id="chain" name="chain">
+                <option value="ethereum" selected>Ethereum</option>
+              </select>
+            </label>
+            <label>
               <span>From block</span>
               <input id="from-block" name="from_block" type="number" min="0" required />
             </label>
             <label>
               <span>To block</span>
-              <input id="to-block" name="to_block" value="latest" required />
+              <input id="to-block" name="to_block" value="latest" placeholder="latest" />
             </label>
             <label>
               <span>Max depth</span>
@@ -96,6 +113,17 @@
           <div><strong>0</strong><span>Logs</span></div>
           <div><strong>0</strong><span>Findings</span></div>
         </div>
+
+        <section class="reading-guide" aria-label="How to read this">
+          <h2>How to read this</h2>
+          <ol>
+            <li><strong>Root target</strong> the wallet or contract you entered.</li>
+            <li><strong>Exit hop</strong> the first transfer out that is not an exchange or contract.</li>
+            <li><strong>Ranking</strong> wallets downstream of that hop, ordered for triage.</li>
+            <li><strong>Focus</strong> the graph opens on the root and its neighbours; click a wallet to open its own.</li>
+          </ol>
+          <p>Scores are a ranking signal, not a probability.</p>
+        </section>
       </section>
 
       <section class="workspace" aria-label="Flow graph">
@@ -113,13 +141,22 @@
             <button type="button" id="reset-zoom">Reset View</button>
           </div>
         </div>
-        <div id="chart" class="chart empty-state">
-          <div id="graph-banner" class="graph-banner">Awaiting analysis</div>
+        <div id="graph-banner" class="graph-banner">Awaiting analysis</div>
+        <div class="chart-frame">
+          <div id="chart" class="chart empty-state"></div>
           <div id="graph-popup" class="graph-popup hidden" aria-live="polite"></div>
         </div>
       </section>
 
       <aside class="side-panel" aria-label="Findings">
+        <section class="ml-panel" id="ml-panel" hidden>
+          <div class="panel-heading">
+            <h2>Where the money went</h2>
+          </div>
+          <div class="exit-hop" id="ml-exit-hop"></div>
+          <ol class="ranking" id="ml-ranking"></ol>
+          <p class="ml-note" id="ml-note"></p>
+        </section>
         <section>
           <div class="panel-heading">
             <h2>Report</h2>
@@ -133,6 +170,16 @@
         <section>
           <h2>Warnings</h2>
           <div id="warning-list" class="finding-list muted">None</div>
+        </section>
+        <section class="updates-card" id="updates-card" hidden>
+          <h2>Get Sentinel updates</h2>
+          <p class="updates-sub">New chains and features are on the way. Leave your email if you want a heads-up.</p>
+          <form id="updates-form" class="updates-form">
+            <input id="updates-email" type="email" required autocomplete="email" placeholder="you@example.com" />
+            <button id="updates-submit" type="submit">Notify me</button>
+          </form>
+          <p class="updates-consent">We'll only email you about Sentinel.</p>
+          <p id="updates-status" class="updates-status" hidden></p>
         </section>
       </aside>
     </main>

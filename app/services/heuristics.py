@@ -4,7 +4,7 @@ from collections import defaultdict
 
 import networkx as nx
 
-from app.models.schemas import AnomalyFinding, DecodedTransferEvent
+from app.models.schemas import AnomalyFinding, DecodedTransferEvent, HeuristicThresholds
 
 
 class ForensicsHeuristicsEngine:
@@ -14,14 +14,16 @@ class ForensicsHeuristicsEngine:
         events: list[DecodedTransferEvent],
         *,
         narrow_block_window: int = 2,
+        thresholds: HeuristicThresholds | None = None,
     ) -> list[AnomalyFinding]:
+        thresholds = thresholds or HeuristicThresholds()
         findings = []
-        findings.extend(self.detect_peeling_chains(events, narrow_block_window=narrow_block_window))
-        findings.extend(self.detect_splitter_mixers(events, narrow_block_window=narrow_block_window))
-        findings.extend(self.detect_flash_loans(events))
-        findings.extend(self.detect_liquidity_drains(events, narrow_block_window=narrow_block_window))
-        findings.extend(self.detect_rug_pulls(graph, events, narrow_block_window=narrow_block_window))
-        findings.extend(self.detect_bridge_activity(events))
+        findings.extend(self.detect_peeling_chains(events, narrow_block_window=narrow_block_window, thresholds=thresholds))
+        findings.extend(self.detect_splitter_mixers(events, narrow_block_window=narrow_block_window, thresholds=thresholds))
+        findings.extend(self.detect_flash_loans(events, thresholds=thresholds))
+        findings.extend(self.detect_liquidity_drains(events, narrow_block_window=narrow_block_window, thresholds=thresholds))
+        findings.extend(self.detect_rug_pulls(graph, events, narrow_block_window=narrow_block_window, thresholds=thresholds))
+        findings.extend(self.detect_bridge_activity(events, thresholds=thresholds))
         return findings
 
     def detect_peeling_chains(
@@ -29,7 +31,9 @@ class ForensicsHeuristicsEngine:
         events: list[DecodedTransferEvent],
         *,
         narrow_block_window: int = 2,
+        thresholds: HeuristicThresholds | None = None,
     ) -> list[AnomalyFinding]:
+        thresholds = thresholds or HeuristicThresholds()
         ordered = sorted(events, key=lambda event: (event.block_number, event.log_index))
         last_incoming: dict[tuple[str, str], DecodedTransferEvent] = {}
         seen_addresses: set[str] = set()
@@ -42,7 +46,7 @@ class ForensicsHeuristicsEngine:
             if incoming and recipient_was_new:
                 block_delta = event.block_number - incoming.block_number
                 amount_ratio = event.amount / incoming.amount if incoming.amount else 0
-                if 0 <= block_delta <= narrow_block_window and amount_ratio >= 0.9:
+                if 0 <= block_delta <= narrow_block_window and amount_ratio >= thresholds.peel_ratio:
                     candidate_by_sender[event.from_address.lower()] = event
 
             seen_addresses.add(event.from_address.lower())
@@ -67,11 +71,11 @@ class ForensicsHeuristicsEngine:
                 current = next_event.to_address.lower()
 
             visited_roots.update(visited_chain)
-            if len(path) >= 3:
+            if len(path) >= thresholds.peel_min_path_length:
                 findings.append(
                     AnomalyFinding(
                         type="peeling_chain",
-                        severity="high" if len(path) >= 4 else "medium",
+                        severity="high" if len(path) >= thresholds.peel_min_path_length + 1 else "medium",
                         description="Sequential >90% forward transfers to new addresses detected",
                         node=path[0],
                         path=path,
@@ -84,7 +88,13 @@ class ForensicsHeuristicsEngine:
                 )
         return findings
 
-    def detect_flash_loans(self, events: list[DecodedTransferEvent]) -> list[AnomalyFinding]:
+    def detect_flash_loans(
+        self,
+        events: list[DecodedTransferEvent],
+        *,
+        thresholds: HeuristicThresholds | None = None,
+    ) -> list[AnomalyFinding]:
+        thresholds = thresholds or HeuristicThresholds()
         grouped: dict[tuple[str, int], list[DecodedTransferEvent]] = defaultdict(list)
         for event in events:
             grouped[(event.from_address.lower(), event.block_number)].append(event)
@@ -94,13 +104,13 @@ class ForensicsHeuristicsEngine:
             total_in = sum(event.amount for event in events if event.to_address.lower() == address and event.block_number == block_number)
             total_out = sum(event.amount for event in batch)
             counterparties = {event.to_address.lower() for event in batch}
-            if len(batch) >= 2 and total_in > 0 and total_out > 0:
+            if len(batch) >= thresholds.flash_loan_min_batch and total_in > 0 and total_out > 0:
                 ratio = min(total_in, total_out) / max(total_in, total_out)
-                if ratio >= 0.8 and len(counterparties) >= 2 and total_out >= total_in * 0.8:
+                if ratio >= thresholds.flash_loan_in_out_ratio and len(counterparties) >= 2 and total_out >= total_in * thresholds.flash_loan_in_out_ratio:
                     findings.append(
                         AnomalyFinding(
                             type="flash_loan",
-                            severity="high" if len(batch) >= 4 else "medium",
+                            severity="high" if len(batch) >= thresholds.flash_loan_min_batch * 2 else "medium",
                             description="Large same-block in/out movement resembles a flash-loan style loop",
                             node=address,
                             path=[event.tx_hash for event in batch],
@@ -120,7 +130,9 @@ class ForensicsHeuristicsEngine:
         events: list[DecodedTransferEvent],
         *,
         narrow_block_window: int = 2,
+        thresholds: HeuristicThresholds | None = None,
     ) -> list[AnomalyFinding]:
+        thresholds = thresholds or HeuristicThresholds()
         incoming_by_node: dict[tuple[str, str], list[DecodedTransferEvent]] = defaultdict(list)
         outgoing_by_node: dict[tuple[str, str], list[DecodedTransferEvent]] = defaultdict(list)
         for event in events:
@@ -136,11 +148,11 @@ class ForensicsHeuristicsEngine:
                 continue
             last_in_block = max(event.block_number for event in incoming_events)
             first_out_block = min(event.block_number for event in outgoing_events)
-            if first_out_block - last_in_block <= narrow_block_window and total_out >= total_in * 0.8:
+            if first_out_block - last_in_block <= narrow_block_window and total_out >= total_in * thresholds.drain_ratio:
                 findings.append(
                     AnomalyFinding(
                         type="liquidity_drain",
-                        severity="high" if total_out >= total_in * 0.95 else "medium",
+                        severity="high" if total_out >= total_in * thresholds.drain_high_severity_ratio else "medium",
                         description="Incoming value is rapidly drained from the same wallet within a narrow window",
                         node=node,
                         path=[event.tx_hash for event in incoming_events + outgoing_events],
@@ -162,7 +174,9 @@ class ForensicsHeuristicsEngine:
         events: list[DecodedTransferEvent],
         *,
         narrow_block_window: int = 2,
+        thresholds: HeuristicThresholds | None = None,
     ) -> list[AnomalyFinding]:
+        thresholds = thresholds or HeuristicThresholds()
         findings: list[AnomalyFinding] = []
         for node in graph.nodes:
             role = graph.nodes[node].get("role")
@@ -179,7 +193,7 @@ class ForensicsHeuristicsEngine:
                 continue
             drain_ratio = total_out / total_in
             unique_recipients = {event.to_address.lower() for event in outgoing}
-            if drain_ratio >= 0.9 and len(unique_recipients) >= 3:
+            if drain_ratio >= thresholds.rug_drain_ratio and len(unique_recipients) >= thresholds.rug_min_recipients:
                 findings.append(
                     AnomalyFinding(
                         type="rug_pull",
@@ -199,7 +213,13 @@ class ForensicsHeuristicsEngine:
                 )
         return findings
 
-    def detect_bridge_activity(self, events: list[DecodedTransferEvent]) -> list[AnomalyFinding]:
+    def detect_bridge_activity(
+        self,
+        events: list[DecodedTransferEvent],
+        *,
+        thresholds: HeuristicThresholds | None = None,
+    ) -> list[AnomalyFinding]:
+        thresholds = thresholds or HeuristicThresholds()
         bridge_like_nodes: dict[str, list[DecodedTransferEvent]] = defaultdict(list)
         for event in events:
             if event.asset_standard == "ERC721":
@@ -212,7 +232,7 @@ class ForensicsHeuristicsEngine:
         findings: list[AnomalyFinding] = []
         for node, node_events in bridge_like_nodes.items():
             counterparties = {event.from_address.lower() for event in node_events} | {event.to_address.lower() for event in node_events}
-            if len(node_events) >= 6 and len(counterparties) >= 5:
+            if len(node_events) >= thresholds.bridge_min_events and len(counterparties) >= thresholds.bridge_min_counterparties:
                 findings.append(
                     AnomalyFinding(
                         type="bridge_activity",
@@ -234,7 +254,9 @@ class ForensicsHeuristicsEngine:
         events: list[DecodedTransferEvent],
         *,
         narrow_block_window: int = 2,
+        thresholds: HeuristicThresholds | None = None,
     ) -> list[AnomalyFinding]:
+        thresholds = thresholds or HeuristicThresholds()
         outgoing: dict[str, list[DecodedTransferEvent]] = defaultdict(list)
         for event in events:
             outgoing[event.from_address.lower()].append(event)
@@ -249,12 +271,12 @@ class ForensicsHeuristicsEngine:
                     if 0 <= event.block_number - start_event.block_number <= narrow_block_window
                 ]
                 recipients = {event.to_address.lower() for event in window}
-                if len(recipients) > 5:
+                if len(recipients) >= thresholds.splitter_min_recipients:
                     tx_hashes = sorted({event.tx_hash for event in window})
                     findings.append(
                         AnomalyFinding(
                             type="splitter_mixer",
-                            severity="high" if len(recipients) >= 10 else "medium",
+                            severity="high" if len(recipients) >= thresholds.splitter_high_severity_recipients else "medium",
                             description="Fan-out to more than five distinct recipients in a narrow block window",
                             node=start_event.from_address,
                             path=[start_event.from_address] + sorted({event.to_address for event in window}),

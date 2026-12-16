@@ -1,0 +1,89 @@
+{
+  "name": "sentinel-ml-risk",
+  "version": "0.1.0",
+  "trained_at": "2026-12-15",
+  "feature_schema_version": "sentinel.ml.v1",
+  "decision_threshold": 0.5,
+  "intercept": 0.0,
+  "trained_on": "Public labelled scam and phishing wallet list (ScamSniffer address blacklist); features computed from each wallet's public ERC-20 transfer history. Positive-class profile only: no matched benign sample yet.",
+  "features": [
+    {
+      "name": "out_in_ratio",
+      "mean": 1.059808,
+      "scale": 1.503173,
+      "weight": 0.25
+    },
+    {
+      "name": "counterparty_breadth",
+      "mean": 2.534102,
+      "scale": 0.800202,
+      "weight": 0.25
+    },
+    {
+      "name": "max_fanout",
+      "mean": 1.541667,
+      "scale": 0.669525,
+      "weight": 0.25
+    },
+    {
+      "name": "same_block_ratio",
+      "mean": 0.199943,
+      "scale": 0.351608,
+      "weight": 0.25
+    },
+    {
+      "name": "activity_volume",
+      "mean": 2.960813,
+      "scale": 0.847172,
+      "weight": 0.25
+    },
+    {
+      "name": "one_off_counterparty_ratio",
+      "mean": 0.745999,
+      "scale": 0.200778,
+      "weight": 0.25
+    },
+    {
+      "name": "value_retention",
+      "mean": 0.744833,
+      "scale": 0.385884,
+      "weight": 0.25
+    },
+    {
+      "name": "rule_anomaly",
+      "mean": 0.875,
+      "scale": 0.330719,
+      "weight": 0.25
+    },
+    {
+      "name": "splitter_pattern",
+      "mean": 0.0,
+      "scale": 1e-06,
+      "weight": 0.25
+    },
+    {
+      "name": "bridge_pattern",
+      "mean": 0.8,
+      "scale": 0.4,
+      "weight": 0.25
+    },
+    {
+      "name": "flash_loan_pattern",
+      "mean": 0.008333,
+      "scale": 0.090906,
+      "weight": 0.25
+    },
+    {
+      "name": "exchange_touchpoint",
+      "mean": 0.0,
+      "scale": 1e-06,
+      "weight": 0.25
+    }
+  ],
+  "metrics": {
+    "labelled_wallets": 120,
+    "mean_score_on_labelled_set": 0.5121,
+    "p10_score_on_labelled_set": 0.1377,
+    "p90_score_on_labelled_set": 0.7614
+  }
+}
