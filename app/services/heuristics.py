@@ -7,6 +7,29 @@ import networkx as nx
 from app.models.schemas import AnomalyFinding, DecodedTransferEvent, HeuristicThresholds
 
 
+def restore_display_addresses(
+    findings: list[AnomalyFinding],
+    events: list[DecodedTransferEvent],
+) -> list[AnomalyFinding]:
+    """Report the address spelling the chain uses.
+
+    Every detector matches on lowercased addresses. Hex survives that, base58
+    does not: a lowercased TRON address is a different string. The finding is
+    the part an investigator reads and clicks, so it is put back into the form
+    the event carried.
+    """
+
+    display: dict[str, str] = {}
+    for event in events:
+        display.setdefault(event.from_address.lower(), event.from_address)
+        display.setdefault(event.to_address.lower(), event.to_address)
+    for finding in findings:
+        if finding.node:
+            finding.node = display.get(finding.node.lower(), finding.node)
+        finding.path = [display.get(item.lower(), item) for item in finding.path]
+    return findings
+
+
 class ForensicsHeuristicsEngine:
     def analyze(
         self,
@@ -24,7 +47,7 @@ class ForensicsHeuristicsEngine:
         findings.extend(self.detect_liquidity_drains(events, narrow_block_window=narrow_block_window, thresholds=thresholds))
         findings.extend(self.detect_rug_pulls(graph, events, narrow_block_window=narrow_block_window, thresholds=thresholds))
         findings.extend(self.detect_bridge_activity(events, thresholds=thresholds))
-        return findings
+        return restore_display_addresses(findings, events)
 
     def detect_peeling_chains(
         self,
