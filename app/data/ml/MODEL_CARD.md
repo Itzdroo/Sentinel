@@ -129,6 +129,30 @@ training still degrades the real holdout: with the window features the damage fe
 -0.036 ROC AUC, which is progress and still not good enough to ship. The v2 artifact remains the
 deployed model until a v3 run beats it on the real holdout.
 
+## Widening the scoring view: what it buys, measured
+
+A case shows the model a handful of blocks. The shipped artifact was scored on labelled wallets twice -
+once on a five-block slice of each wallet, once on its wider fetched history - with identical wallets
+and an identical holdout (147 wallets, 69 scam):
+
+| Scoring view | ROC AUC | PR AUC | Precision at 25 | Recall at 1% FPR |
+| --- | --- | --- | --- | --- |
+| Case window only (5 blocks) | 0.505 | 0.520 | 0.52 | 0.362 |
+| Widened history | 0.979 | 0.972 | 0.96 | 0.812 |
+
+On this holdout, scoring inside the case window is indistinguishable from chance. Widening the view
+restores the model to what it was trained to do. This is the number that justifies the serving change,
+and it is the number to quote rather than the sweep.
+
+**What it costs.** Widening runs only for wallets that can appear in the ranking, up to a configured
+depth (`ML_HISTORY_PAGES`, default 2 pages), and everything fetched is cached for 24 hours, so a
+second trace of the same case costs nothing. On TRON, a TRC-20 transfer lookup is 200 TronGrid credits
+and the free tier is 3M credits a day: at the default depth a wallet costs 400 credits, a 25-wallet
+case costs 10,000 credits (0.3% of the daily allowance), and the ceiling is about 7,500 widened wallets
+per day. At the maximum depth of 10 pages the ceiling falls to about 1,500 wallets a day. On Ethereum
+the same widening goes to Blockscout, which has no key but is rate-limited, which is the other reason
+the depth is a setting rather than a constant.
+
 ## Same-rows comparison: v0.2.0 against v0.3.0
 
 Two numbers from two samples are not a comparison, so both artifacts were scored on identical rows
