@@ -110,6 +110,18 @@ html[data-theme="dense"] .brand h1 {
   gap: 14px;
 }
 
+.topbar-link {
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 13px;
+  border-bottom: 1px solid var(--line-strong);
+  padding-bottom: 1px;
+}
+
+.topbar-link:hover {
+  border-bottom-color: var(--accent);
+}
+
 .status-pill {
   font-family: var(--font-mono);
   font-size: 10px;
