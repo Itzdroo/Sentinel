@@ -1,195 +1,154 @@
 # Sentinel
 
-Smart Contract Flow Analyzer is a forensic Ethereum MVP that traces ERC-20 and ERC-721 transfers, builds a directed flow graph, flags suspicious wallets, and produces investigator-ready reports.
+Sentinel traces stolen crypto and tells an investigator where it went.
 
-## What It Does
+Give it an Ethereum address and a block range. It pulls every token and NFT transfer in that window, draws the money flow, runs rule checks, ranks the wallets downstream of the theft, and writes a report that a cyber-crime cell, a lawyer or a compliance team can hand to someone else.
 
-- Ingests historical logs from EVM RPC providers (Ethereum, Polygon, BSC, Arbitrum, Base)
-- Decodes transfer events with ABI-aware fallback logic
-- Builds a NetworkX graph of wallet-to-wallet value flow
-- Flags peeling chains, splitter/mixer behavior, and exchange touchpoints
-- Renders an interactive D3 Sankey or node-link graph
-- Exports a case package as JSON or a print-ready PDF report
+Live demo: <https://sentinel-avfp.onrender.com/> (free tier, it sleeps when idle, first load takes about a minute)
 
-## Presentation Highlights
+## What it does
 
-- `FastAPI backend + ERC-20/721 transfer tracing`
-- `Suspicious-wallet-first graph view`
-- `Incident response, DeFi auditing, and compliance reporting modes`
-- `Timeline filtering for complaint-time investigations`
-- `Local cache for repeated analyst queries`
+- **Trace.** Ingests historical ERC-20 and ERC-721 transfer logs from an EVM RPC provider, decodes them with ABI-aware fallback, and builds a wallet-to-wallet flow graph.
+- **Draw.** Renders the flow as an interactive Sankey or node-link graph, opening on the wallet you entered and its neighbours.
+- **Check.** Rule checks flag peeling chains, splitter and mixer behaviour, fan-out, liquidity drains, flash loans, burn addresses and exchange touchpoints.
+- **Rank.** A logistic model scores the wallets downstream of the exit hop, with the features that drove each score listed next to it.
+- **Report.** Export the case as JSON or a print-ready PDF: plain-language summary, transfer timeline, suspected wallets, and a draft freeze / KYC-preservation request per exchange touchpoint.
 
-## Multi-Chain Support
+The **exit hop** is the first transfer out of the traced wallet that does not land on a known exchange, a token contract, a protocol contract or a burn address. Everything after it is where the money is going, which is the part an investigator actually needs.
 
-The analyzer runs against any registered EVM chain. Set the chain's RPC env var and pass `chain` on the analyze request:
+## Who it is for
 
-| Chain | Env var | Default |
-| --- | --- | --- |
-| Ethereum | `ETHEREUM_RPC_URL` | `http://localhost:8545` |
-| Polygon | `POLYGON_RPC_URL` | disabled until set |
-| BNB Smart Chain | `BSC_RPC_URL` | disabled until set |
-| Arbitrum One | `ARBITRUM_RPC_URL` | disabled until set |
-| Base | `BASE_RPC_URL` | disabled until set |
+Small and mid-size investigators. A state cyber-crime cell taking a crypto complaint with no tooling. A lawyer or insolvency practitioner tracing funds for a client. A compliance desk at a small exchange. They cannot buy Chainalysis, TRM or Elliptic, and most of them cannot read a raw block explorer. Sentinel turns a block range into something they can act on, in plain language.
 
-`GET /api/chains` lists the registry and which chains are configured. The web UI shows a chain selector built from it.
+## What is free, what will be paid
 
-## Complaint Reports and Freeze Requests
+The line: **free trace, explained risk, and the last mile.** The trace and the reasoning behind it stay open. What gets charged for later is running it at volume for a team, and the parts that need curated data or someone accountable behind the service.
 
-`POST /api/complaint-report` takes an analyze request plus optional complainant name and complaint/FIR reference, and returns a police-ready package: a plain-language summary, a transfer timeline, suspected wallets, exchange touchpoints, and a draft freeze/KYC-preservation request per exchange touchpoint. Known exchange addresses can be registered in `app/data/exchanges.json` (or `EXCHANGE_REGISTRY_PATH`); unregistered exchange-like wallets are still flagged by behavior.
+**Free now**
 
-## Wallet Watchlist
+| | |
+| --- | --- |
+| The trace engine | log ingestion, decoding, graph building, caching |
+| The graph UI | Sankey and node-link views, focus, JSON and PDF export |
+| The rule checks | the heuristics above, with thresholds you can tune per case |
+| The risk model, as it stands | v0.2.0, provisional, described below |
+| The demo | the hosted instance, free to use in a browser |
+| The source | read it, run it locally, modify it (see [Licence](#licence)) |
 
-Follow a flagged wallet and get alerted when it moves:
+**Paid later**
 
-- `POST /api/watchlist` with `{chain, address, label}` starts watching (first check only sets a baseline block)
-- `POST /api/watchlist/check` scans every watched wallet for transfers since its last checked block and records alerts
-- `GET /api/watchlist/alerts` lists recorded alerts (tx hash, direction, counterparty, block)
-- `GET /api/watchlist` and `DELETE /api/watchlist/{id}` manage entries
+| | |
+| --- | --- |
+| Hosted runs at volume | larger block ranges, queued runs, no shared-demo limits |
+| The label corpus | curated scam and benign labels, case outcomes, refreshed |
+| The action layer | freeze requests, filings and exchange escalation with tracked follow-up |
+| Team case management | shared cases, roles and an audit trail across an investigation team |
+| API with an SLA | programmatic access with uptime and support commitments |
 
-Call the check endpoint on a schedule (cron/Taskfile) to turn this into periodic alerting.
+None of the paid tiers exist yet. There are no users, no pilots and no invoices.
 
-## Case Management
+## Where it actually is
 
-Analyses can be saved as named cases (SQLite, alongside the cache):
+Written plainly, because the demo is public and people will check:
 
-- `POST /api/cases` with `{"name": ..., "notes": ..., "request": {<analyze request>}}` runs the analysis and stores it
-- `GET /api/cases` lists saved cases
-- `GET /api/cases/{case_id}` returns the full stored payload
-- `DELETE /api/cases/{case_id}` removes a case
+- **Ethereum works.** The other chains (Polygon, BNB Smart Chain, Arbitrum, Base) are wired through the same registry but have not been run against live RPC beyond a smoke test. Treat them as untested.
+- **Block ranges are capped at 5 blocks by default** (`MAX_BLOCK_RANGE`). Wider ranges need a paid RPC plan; the cap is there so a demo request cannot burn a month of quota. Raise it deliberately.
+- **The demo is demo-grade.** Render free tier sleeps after idle, saved cases and watchlists are locked on the public instance, and anything stored may be wiped.
+- **The risk model is provisional** and the app says so wherever a score appears. See the next section.
+- **No case has ever been used for training.** There are no solved cases yet.
+- **The rule findings are the evidence.** The model only tells an investigator which wallet to read first.
 
-## Tuning Detection Thresholds
+## The risk model is provisional
 
-Every heuristic cutoff (peel ratio, fan-out counts, drain ratios, ...) lives in `HeuristicThresholds`. Defaults preserve the original behaviour; `POST /api/analyze` accepts a `thresholds` object to tune precision per case. Large block ranges are fetched adaptively: when a provider rejects a log query for size, the range is split and retried automatically, and the default `MAX_TOTAL_LOGS` cap is now 20,000 (override per request with `max_total_logs`).
+The shipped model (`app/data/ml/risk_model.json`, version 0.2.0, trained 2026-12-15) is a logistic model over wallet behaviour. It is a ranking signal, not a probability, and the app prints that line next to every ranked list.
 
-## Tests
+- Trained on 147 wallets from the public ScamSniffer scam and phishing blacklist against 135 ordinary wallets whose activity spread was matched to theirs, rebuilt from public Blockscout transfer history.
+- Held-out ROC AUC 0.872, PR AUC 0.904, on 84 held-out wallets. Full metrics and the limits in [`app/data/ml/MODEL_CARD.md`](app/data/ml/MODEL_CARD.md).
+- It has been scored against two lists it never saw (Etherscan hack tags, OFAC sanctions) and separates them from ordinary wallets, which is the only evidence so far that it transfers.
+- It will flag a legitimate wallet that moves value straight through, such as a trader or a bridge user, as suspicious. The sample is small and the negative class is assumed benign, not verified.
+- The caveat text ships inside the model artifact, so the API note and the on-screen note always belong to the model that is actually loaded.
 
+## Run it locally
+
+Python 3.10 or newer, and an RPC URL with `eth_getLogs` (an Alchemy, Infura or QuickNode endpoint).
+
+```bash
+git clone https://github.com/Itzdroo/Sentinel.git
+cd Sentinel
+git checkout case-tools          # the branch the demo deploys from
+python -m venv .venv
+source .venv/bin/activate        # Windows: .\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+
+export ETHEREUM_RPC_URL="https://eth-mainnet.g.alchemy.com/v2/YOUR_KEY"
+python -m uvicorn app.main:app --reload
 ```
+
+Open <http://127.0.0.1:8000>. The API docs are at `/docs` unless you set `PUBLIC_DEMO=true`, which turns them off along with cases, watchlists and complaint reports.
+
+With Docker:
+
+```bash
+export ETHEREUM_RPC_URL="https://eth-mainnet.g.alchemy.com/v2/YOUR_KEY"
+docker compose up --build
+```
+
+Settings are environment variables, read at startup:
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `ETHEREUM_RPC_URL` | `http://localhost:8545` | RPC endpoint for Ethereum |
+| `POLYGON_RPC_URL`, `BSC_RPC_URL`, `ARBITRUM_RPC_URL`, `BASE_RPC_URL` | unset | Additional chains; unset means the chain is disabled |
+| `MAX_BLOCK_RANGE` | `5` | Hard cap on blocks per request |
+| `BLOCK_CHUNK_SIZE` | `5000` | Log query size; large ranges split and retry automatically |
+| `MAX_TOTAL_LOGS` | `20000` | Ceiling on decoded logs per request |
+| `CACHE_ENABLED`, `CACHE_TTL_SECONDS` | `true`, `900` | SQLite result cache |
+| `PERSISTENCE_PATH` | `data/analyzer_cache.sqlite3` | Where the cache lives |
+| `ETHERSCAN_API_KEY` | unset | Better ABI decoding when set |
+| `PUBLIC_DEMO` | `false` | Locks case, watchlist and complaint endpoints, hides `/docs` |
+| `DATABASE_URL` | unset | Postgres for the optional usage analytics |
+
+Run the tests:
+
+```bash
 pip install -r requirements-dev.txt
 pytest
 ```
 
-## Tech Stack
+A first request that produces everything, including the risk panel:
 
-- Python 3.10+
-- FastAPI
-- web3.py 6+
-- NetworkX 3+
-- Pydantic 2
-- Vanilla JavaScript
-- D3.js 7 + d3-sankey
+- Address: `0x30dadfcbcf672a3be8fb67aacf001d56929ff7ea`
+- From block `16905890`, to block `16905894`
+- Mode: Automated Exploit Reconstruction
 
-## Demo Workflow
+## Run it on the demo
 
-1. Start the backend.
-2. Open the browser at `http://127.0.0.1:8000`.
-3. Choose an analysis mode.
-4. Enter a target address or transaction hash.
-5. Narrow the block range or timeline window.
-6. Click `Analyze Flow`.
-7. Review the clue graph, report panel, and anomaly flags.
-8. Export the case as `JSON` or `PDF`.
+<https://sentinel-avfp.onrender.com/> is the `case-tools` branch, deployed by Render on every push to that branch.
 
-## Best Test Inputs
-
-Use a small block window first so the demo stays responsive.
-
-### ERC-20 smoke test
-
-- Target: `0xA0b86991c6218b36c1d19D4a2e9Eb0CE3606EB48`
-- From block: `19000000`
-- To block: `19000100`
-- Mode: `Compliance Reporting`
-
-### WETH smoke test
-
-- Target: `0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2`
-- From block: `19000000`
-- To block: `19000100`
-- Mode: `Incident Response`
-
-## Run Locally
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-$env:ETHEREUM_RPC_URL="https://eth-mainnet.g.alchemy.com/v2/YOUR_KEY"
-$env:BLOCK_CHUNK_SIZE="10"
-$env:CACHE_TTL_SECONDS="900"
-python -m uvicorn app.main:app --reload
-```
-
-Open `http://127.0.0.1:8000`.
-
-## Run with Docker
-
-Docker Compose keeps the SQLite analysis cache in a named volume and reads RPC configuration from the host environment or a local `.env` file. Never commit `.env` or put provider credentials in the image.
-
-```powershell
-$env:ETHEREUM_RPC_URL="https://eth-mainnet.g.alchemy.com/v2/YOUR_KEY"
-docker compose up --build
-```
-
-Open `http://127.0.0.1:8000`; check `http://127.0.0.1:8000/api/health` for the container health endpoint. Stop the service with `Ctrl+C`, then run `docker compose down` when finished. The named `analyzer-data` volume preserves cached results across container rebuilds.
-
-To set environment variables persistently for Compose, create a local `.env` file from the variable names in `compose.yaml`. Keep that file private; `.env` files are excluded from the Docker build context and Git.
+- Free tier: the instance sleeps when nobody is using it. The first load can take a minute, and a request may time out while it wakes.
+- The demo banner on the page is not decoration: the instance is shared, analyses are not private, and stored data can be wiped.
+- Cases, watchlists and complaint reports are switched off there. Run it locally to use those.
+- Block ranges are capped at 5 blocks, so pick a window where something happened.
 
 ## API
 
-### Health
+| Endpoint | What it does |
+| --- | --- |
+| `POST /api/analyze` | Run a trace and return the graph, findings and risk assessment |
+| `GET /api/chains` | Which chains have an RPC configured |
+| `POST /api/cases`, `GET /api/cases` | Save and reload analyses (local installs) |
+| `POST /api/complaint-report` | Police-ready package with freeze request drafts (local installs) |
+| `POST /api/watchlist`, `POST /api/watchlist/check` | Follow a wallet, record movements since the last check (local installs) |
+| `GET /api/health` | Liveness |
 
-```text
-GET /api/health
-```
+## Licence
 
-### Analyze
+Source-available under the **Business Source License 1.1** (see [`LICENSE`](LICENSE), and [`LICENSE-SUMMARY.md`](LICENSE-SUMMARY.md) for the short version).
 
-```text
-GET /api/analyze?target=0x...&from_block=19000000&to_block=19000100&analysis_profile=incident_response
-POST /api/analyze
-```
+You can read the code, run it, change it and share it. You cannot offer Sentinel, or a product built mainly out of it, as a competing commercial product until the change date, which is **2030-12-16**. On that date the licence converts to Apache 2.0 and those restrictions go away.
 
-Query parameters:
+The Business Source License is not an open source licence. It is source-available, and it becomes open source on the change date.
 
-- `analysis_profile`: `defi_audit`, `incident_response`, or `compliance_reporting`
-- `incident_started_at`: optional ISO timestamp
-- `complaint_received_at`: optional ISO timestamp
-- `use_cache`: toggle local result caching
+## Status
 
-## Architecture
-
-1. Ingestion via `web3.eth.get_logs()`
-2. ABI/signature decoding for transfer events
-3. Graph construction with NetworkX
-4. Heuristic analysis for suspicious behavior
-5. D3 serialization for the frontend
-
-The shared feature interface in `app/services/feature_store.py` emits deterministic, versioned wallet feature vectors (`sentinel.transfer.v1`) and the same heuristic findings consumed by the visual report. Feature vectors contain descriptive transfer metrics; anomaly labels stay separate so future ML training can choose its own target without label leakage. A future model can consume `FeatureStore.extract_wallet_features(...)` and pin its input contract to `schema_version`.
-
-## Cache and Logs
-
-- Analysis responses are cached in SQLite by normalized request and provider fingerprint, with a configurable TTL. The schema version is part of the cache key, so feature contract changes naturally invalidate older entries.
-- Token metadata and block timestamps are cached in memory for the lifetime of a backend process; Etherscan ABI lookups use a process-local cache too.
-- SQLite uses WAL mode and a busy timeout for concurrent requests, and successful writes prune expired rows when TTL is enabled.
-- Backend request, RPC failure, and finding events are emitted as structured JSON logs. Request logs omit query strings, and RPC log entries omit exception text and provider URLs so API credentials are not copied into logs.
-
-## Output Files
-
-- JSON export includes metadata, report text, anomalies, nodes, and links
-- PDF export opens a print-friendly report that the browser can save as PDF
-
-## Local Storage
-
-Cached results are stored in `data/analyzer_cache.sqlite3` by default.
-
-Set these env vars if needed:
-
-- `CACHE_ENABLED=false` to disable caching
-- `PERSISTENCE_PATH` to move the SQLite cache
-- `ETHERSCAN_API_KEY` to enrich decoding when available
-
-## Notes
-
-- The graph intentionally shows clue nodes first so detectives are not buried in raw wallet noise.
-- The timeline filter helps when the complaint arrives long after the fraud window.
-- Exchange wallets are flagged across all three reporting modes.
+Built by Dhruv Rajagopalan and Lakshya Budhauliya, with Kshitij Prabhu and Sinchana K. Not a registered company yet, no users yet. If you are an investigator who wants to try it on a real case, or you have a solved case you would let it learn from, that is the most useful thing you could send.
