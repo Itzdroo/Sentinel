@@ -427,9 +427,11 @@ function renderPlainSummary(ml) {
   text.textContent = summary;
 }
 
-// Counts read as words on the page: "7 wallet(s)" and "rule finding(s)" are machine
-// plurals. This only rewrites the count and the technical term in copy the assessment
-// generates, and leaves anything it does not recognise untouched.
+// Temporary guard, not a translation layer. The assessment's own note still says
+// "7 wallet(s) ranked downstream of the exit hop", and this keeps the last line a reader
+// sees in plain words until the API owns that copy. It rewrites a count against its noun
+// and that one term, and leaves anything it does not recognise untouched. Delete it when
+// the API's note reads properly; nothing else depends on it.
 const COUNT_NOUNS = [
   "wallet",
   "rule finding",
@@ -1894,4 +1896,4 @@ function debounce(callback, delay) {
     window.clearTimeout(timeoutId);
     timeoutId = window.setTimeout(() => callback(...args), delay);
   };
-}
+                                                                                                }
