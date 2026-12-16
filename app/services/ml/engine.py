@@ -32,6 +32,7 @@ MODEL_PATH = APP_DIR / "data" / "ml" / "risk_model.json"
 MAX_DRIVERS = 3
 MAX_FLOW_TOKENS = 3
 MAX_RANKED = 25
+MAX_DISCOVERY_RANKED = 25
 
 
 class MlRiskEngine:
@@ -130,6 +131,15 @@ class MlRiskEngine:
             scored.append((score, address, drivers, hops, profile.tx_hashes))
 
         scored.sort(key=lambda row: (-row[0], row[1]))
+        traced_rows = [
+            row
+            for row in scored
+            if not (trail is not None and row[1] in trail.flow_share)
+        ]
+        discovered_rows = sorted(
+            (row for row in scored if trail is not None and row[1] in trail.flow_share),
+            key=lambda row: (-(trail.flow_weight.get(row[1], 0.0)), -row[0], row[1]),
+        )
         ranking = [
             MlWalletRisk(
                 rank=index,
@@ -171,7 +181,48 @@ class MlRiskEngine:
                 evidence_tx_hashes=tx_hashes[:5],
                 explanation=_explain(drivers),
             )
-            for index, (score, address, drivers, hops, tx_hashes) in enumerate(scored[:MAX_RANKED], start=1)
+            for index, (score, address, drivers, hops, tx_hashes) in enumerate(
+                traced_rows[:MAX_RANKED], start=1
+            )
+        ]
+        discovery_ranking = [
+            MlWalletRisk(
+                rank=index,
+                address=address,
+                score=score,
+                band=_band(score, self.model),
+                hops_from_exit_hop=hops,
+                discovered=True,
+                flow_share=round(trail.flow_share.get(address, 0.0), 6),
+                flow_token=trail.flow_token.get(address),
+                flow_weight=round(trail.flow_weight.get(address, 0.0), 6),
+                flow_by_token=[
+                    MlFlowShare(
+                        token=trail.token_symbols.get(contract, "UNKNOWN"),
+                        token_address=contract,
+                        share=round(share, 6),
+                    )
+                    for contract, share in sorted(
+                        trail.flow_by_token.get(address, {}).items(), key=lambda item: -item[1]
+                    )[:MAX_FLOW_TOKENS]
+                ],
+                drivers=[
+                    MlRiskDriver(
+                        feature=driver.feature,
+                        label=driver.label,
+                        value=round(driver.value, 6),
+                        weight=round(driver.weight, 6),
+                        contribution=round(driver.contribution, 6),
+                        direction="raises" if driver.raises else "lowers",
+                    )
+                    for driver in drivers[:MAX_DRIVERS]
+                ],
+                evidence_tx_hashes=tx_hashes[:5],
+                explanation=_explain(drivers),
+            )
+            for index, (score, address, drivers, hops, tx_hashes) in enumerate(
+                discovered_rows[:MAX_DISCOVERY_RANKED], start=1
+            )
         ]
 
         return MlRiskAssessment(
@@ -182,6 +233,7 @@ class MlRiskEngine:
             decision_threshold=self.model.decision_threshold,
             exit_hop=exit_hop,
             ranking=ranking,
+            discovery_ranking=discovery_ranking,
             wallets_scored=len(profiles),
             discovered_wallets=len(trail.flow_share) if trail is not None else 0,
             discovery_note=trail.note() if trail is not None else None,
