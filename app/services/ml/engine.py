@@ -203,7 +203,12 @@ class MlRiskEngine:
                         share=round(share, 6),
                     )
                     for contract, share in sorted(
-                        trail.flow_by_token.get(address, {}).items(), key=lambda item: -item[1]
+                        trail.flow_by_token.get(address, {}).items(),
+                        key=lambda item: (
+                            -item[1],
+                            -trail.case_weights.get(item[0], 0.0),
+                            item[0],
+                        ),
                     )[:MAX_FLOW_TOKENS]
                 ],
                 drivers=[
