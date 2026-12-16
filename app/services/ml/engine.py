@@ -18,6 +18,7 @@ from app.models.schemas import (
     AnomalyFinding,
     DecodedTransferEvent,
     ExitHop,
+    MlFlowShare,
     MlRiskAssessment,
     MlRiskDriver,
     MlWalletRisk,
@@ -29,6 +30,7 @@ from app.services.ml.model import Driver, RiskModel
 
 MODEL_PATH = APP_DIR / "data" / "ml" / "risk_model.json"
 MAX_DRIVERS = 3
+MAX_FLOW_TOKENS = 3
 MAX_RANKED = 25
 
 
@@ -141,6 +143,20 @@ class MlRiskEngine:
                     if trail is not None and address in trail.flow_share
                     else None
                 ),
+                flow_token=(
+                    trail.flow_token.get(address) if trail is not None else None
+                ),
+                flow_by_token=[
+                    MlFlowShare(
+                        token=trail.token_symbols.get(contract, "UNKNOWN"),
+                        token_address=contract,
+                        share=round(share, 6),
+                    )
+                    for contract, share in sorted(
+                        (trail.flow_by_token.get(address, {}) if trail is not None else {}).items(),
+                        key=lambda item: -item[1],
+                    )[:MAX_FLOW_TOKENS]
+                ],
                 drivers=[
                     MlRiskDriver(
                         feature=driver.feature,
