@@ -314,14 +314,64 @@ function renderMlRisk(ml) {
   }
 
   renderDiscovery(ml);
-  const traced = tracedWallets();
-  list.replaceChildren(...(ml.ranking || []).map((row) => renderRankRow(row, traced)));
+  list.replaceChildren(...(ml.ranking || []).map((row) => renderRankRow(row)));
+  renderDiscoveryRanking(ml);
   note.textContent = `Ranking signal, not a probability. ${ml.note}`;
 }
 
-// Wallets the trace itself reached. Discovery only adds edges to the engine's working
-// copy, so a wallet the report draws is one the investigator traced; a ranked wallet
-// that is not drawn was found by discovery.
+function renderDiscoveryRanking(ml) {
+  const block = document.querySelector("#ml-discovered");
+  const list = document.querySelector("#ml-discovered-ranking");
+  const count = document.querySelector("#ml-discovered-count");
+  if (!block || !list || !count) return;
+  const rows = ml.discovery_ranking || [];
+  block.hidden = rows.length === 0;
+  count.textContent = rows.length ? `${rows.length}` : "";
+  list.replaceChildren(...rows.map((row) => renderDiscoveredRow(row)));
+}
+
+// Wallets discovery added, ordered by share of the traced flow. A symbol is attacker
+// controlled, so the contract address leads and the symbol only annotates it.
+function renderDiscoveredRow(row) {
+  const item = document.createElement("li");
+  item.className = "rank-row is-discovered";
+
+  const index = document.createElement("span");
+  index.className = "rank-index";
+  index.textContent = String(row.rank).padStart(2, "0");
+
+  const body = document.createElement("div");
+  body.className = "rank-body";
+  const address = document.createElement("code");
+  address.className = "rank-address";
+  address.textContent = shortAddress(row.address);
+  address.title = row.address;
+
+  const share = document.createElement("span");
+  share.className = "rank-share";
+  share.textContent = shareLabel(row);
+  share.title = shareTitle(row);
+
+  const meta = document.createElement("span");
+  meta.className = "rank-meta";
+  const weight = Number(row.flow_weight);
+  const weightText = Number.isFinite(weight) ? ` \u00b7 ${formatCaseShare(weight)} of the case` : "";
+  meta.textContent = `${row.band} risk${weightText}`;
+
+  body.append(address, share, meta);
+
+  const score = document.createElement("span");
+  score.className = "rank-score";
+  score.textContent = row.score.toFixed(2);
+  const scoreLabel = document.createElement("span");
+  scoreLabel.textContent = "score";
+  score.append(scoreLabel);
+
+  item.append(index, body, score);
+  return item;
+}
+
+// Wallets the trace itself reached.
 function tracedWallets() {
   const nodes = state.payload?.nodes || [];
   return new Set(nodes.map((node) => String(node.id).toLowerCase()));
@@ -341,9 +391,10 @@ function renderDiscovery(ml) {
   }
   block.hidden = false;
   text.textContent = sentence;
-  const found = Number(ml.discovered_wallets || 0);
-  count.textContent = found ? `${found} wallet${found === 1 ? "" : "s"} added to the ranking` : "";
-  count.hidden = !found;
+  // The count belongs to the section, which counts the rows it draws. Nothing here
+  // repeats a total that could disagree with what the reader can see.
+  count.textContent = "";
+  count.hidden = true;
 }
 
 function formatShare(value) {
@@ -352,33 +403,66 @@ function formatShare(value) {
   return `${percent.toFixed(percent >= 10 ? 1 : 2)}%`;
 }
 
-// The token the share was measured in, when the assessment carries it. Discovery
-// takes a wallet's share as the largest of its per-token shares, so naming the
-// token is what stops three rows reading "100%" for three different tokens.
-function shareToken(row) {
-  const raw = row.flow_token;
-  const value = raw && typeof raw === "object" ? raw.symbol || raw.token_symbol || "" : raw;
-  return String(value || "").trim().slice(0, 12);
+// A discovered wallet's weight is often a fraction of a percent, so two decimals
+// would print "0.00%" for a row that did carry something.
+function formatCaseShare(value) {
+  const percent = Number(value) * 100;
+  if (!Number.isFinite(percent)) return "";
+  if (percent >= 1) return `${percent.toFixed(1)}%`;
+  if (percent >= 0.01) return `${percent.toFixed(2)}%`;
+  if (percent > 0) return `${percent.toFixed(3)}%`;
+  return "0%";
 }
 
+// The share is measured inside one token contract, and symbols are chosen by whoever
+// deployed the token, so the contract address is the identifier a reader can check and
+// the symbol only annotates it.
 function shareLabel(row) {
   const share = formatShare(row.flow_share);
   const token = shareToken(row);
-  return token ? `${share} of ${token} flow` : `${share} of the flow it received`;
+  if (!token) return `${share} of the flow it received`;
+  const symbol = shareSymbol(row);
+  return symbol ? `${share} of ${token} (${symbol})` : `${share} of ${token}`;
+}
+
+function shareToken(row) {
+  const entry = primaryFlowToken(row);
+  const raw = entry ? entry.token_address : row.flow_token_address;
+  if (raw) return shortAddress(String(raw));
+  const legacy = row.flow_token;
+  const symbol = legacy && typeof legacy === "object" ? legacy.symbol || "" : legacy;
+  return symbol ? "an unlisted contract" : "";
+}
+
+function shareSymbol(row) {
+  const entry = primaryFlowToken(row);
+  const raw = entry ? entry.token : row.flow_token;
+  const value = raw && typeof raw === "object" ? raw.symbol || raw.token_symbol || "" : raw;
+  const symbol = String(value || "").trim();
+  // Homoglyph symbols are the point of the address-first label; keep them short and
+  // never let them be the only identifier.
+  return symbol.slice(0, 16);
+}
+
+function primaryFlowToken(row) {
+  const rows = row.flow_by_token || [];
+  if (!rows.length) return null;
+  return [...rows].sort((a, b) => (b.share || 0) - (a.share || 0))[0];
 }
 
 function shareTitle(row) {
+  const symbol = shareSymbol(row);
   const token = shareToken(row);
-  if (token) {
-    return `Share of the traced ${token} flow that reached this wallet, as discovery split it.`;
+  if (!token) {
+    return "Share of the flow that reached this wallet, measured inside one token contract: the largest of its per-token shares. Two wallets can each read 100% when they carry different tokens.";
   }
-  return "Share of the flow that reached this wallet, measured inside one token contract: the largest of its per-token shares. Two wallets can each read 100% when they carry different tokens.";
+  const named = symbol ? `${symbol} at ${token}` : `the token at ${token}`;
+  return `Share of the traced flow of ${named} that reached this wallet. Symbols are set by whoever deployed the token, so check the contract address before trusting the name.`;
 }
 
-function renderRankRow(row, traced) {
+function renderRankRow(row) {
   const item = document.createElement("li");
-  const found = Boolean(row.discovered) && !(traced && traced.has(String(row.address).toLowerCase()));
-  item.className = found ? "rank-row is-discovered" : "rank-row";
+  item.className = "rank-row";
 
   const index = document.createElement("span");
   index.className = "rank-index";
@@ -395,11 +479,7 @@ function renderRankRow(row, traced) {
   const hops = row.hops_from_exit_hop
     ? ` \u00b7 ${row.hops_from_exit_hop} hop${row.hops_from_exit_hop > 1 ? "s" : ""} from exit`
     : "";
-  meta.textContent = `${row.band} risk${hops} `;
-  const tag = document.createElement("span");
-  tag.className = found ? "rank-tag rank-tag-found" : "rank-tag";
-  tag.textContent = found ? "found by discovery" : "traced";
-  meta.append(tag);
+  meta.textContent = `${row.band} risk${hops}`;
   const drivers = document.createElement("span");
   drivers.className = "rank-drivers";
   const ordered = [...(row.drivers || [])].sort((a, b) => b.contribution - a.contribution);
@@ -410,15 +490,7 @@ function renderRankRow(row, traced) {
         `${driver.label} ${formatDriverValue(driver)} ${driver.contribution >= 0 ? "+" : "\u2212"}${Math.abs(driver.contribution).toFixed(2)}`,
     )
     .join(" \u00b7 ");
-  body.append(address, meta);
-  if (found && row.flow_share !== null && row.flow_share !== undefined) {
-    const share = document.createElement("span");
-    share.className = "rank-share";
-    share.textContent = shareLabel(row);
-    share.title = shareTitle(row);
-    body.append(share);
-  }
-  body.append(drivers);
+  body.append(address, meta, drivers);
 
   const score = document.createElement("span");
   score.className = "rank-score";
@@ -1390,7 +1462,6 @@ function buildReportHtml(payload) {
   const metadata = payload.metadata || {};
   const anomalies = payload.anomalies || [];
   const ml = payload.ml_risk || null;
-  const traced = tracedWallets();
   const generated = new Date().toLocaleString();
 
   const hopBlock = ml && ml.exit_hop
@@ -1418,22 +1489,33 @@ function buildReportHtml(payload) {
                 `${escapeHtml(driver.label)} ${driver.contribution >= 0 ? "+" : "&minus;"}${Math.abs(driver.contribution).toFixed(2)}`,
             )
             .join(" &middot; ");
-          const found = Boolean(row.discovered) && !traced.has(String(row.address).toLowerCase());
-          const share = found && row.flow_share !== null && row.flow_share !== undefined
-            ? ` &middot; ${escapeHtml(shareLabel(row))}`
-            : "";
-          const source = found ? `found by discovery${share}` : "traced";
-          return `<tr class="${found ? "found" : "traced"}">
+          return `<tr>
             <td class="num">${String(row.rank).padStart(2, "0")}</td>
             <td class="addr">${escapeHtml(row.address)}</td>
             <td class="num">${row.score.toFixed(2)}</td>
             <td>${escapeHtml(row.band)}</td>
-            <td class="src">${source}</td>
             <td class="why">${why}</td>
           </tr>`;
         })
         .join("")
-    : `<tr><td colspan="6" class="muted">No ranked wallets for this case.</td></tr>`;
+    : `<tr><td colspan="5" class="muted">No traced wallets were ranked for this case.</td></tr>`;
+
+  const discoveredRows = ml && ml.discovery_ranking && ml.discovery_ranking.length
+    ? ml.discovery_ranking
+        .map((row) => {
+          const weight = Number(row.flow_weight);
+          const weightText = Number.isFinite(weight) ? `${formatCaseShare(weight)} of the case` : "&mdash;";
+          return `<tr class="found">
+            <td class="num">${String(row.rank).padStart(2, "0")}</td>
+            <td class="addr">${escapeHtml(row.address)}</td>
+            <td class="src">${escapeHtml(shareLabel(row))}</td>
+            <td class="src">${weightText}</td>
+            <td class="num">${row.score.toFixed(2)}</td>
+            <td>${escapeHtml(row.band)}</td>
+          </tr>`;
+        })
+        .join("")
+    : `<tr><td colspan="6" class="muted">Discovery added no wallets to this case.</td></tr>`;
 
   const metricCells = Object.entries(report.key_metrics || {})
     .map(([key, value]) => `<div class="metric"><span>${escapeHtml(titleCase(key))}</span>${escapeHtml(String(value))}</div>`)
@@ -1536,10 +1618,16 @@ function buildReportHtml(payload) {
     ${hopBlock}
     ${discoveryBlock}
     <table class="rank">
-      <thead><tr><th>#</th><th>Wallet</th><th>Score</th><th>Band</th><th>Source</th><th>Why it ranked</th></tr></thead>
+      <thead><tr><th>#</th><th>Wallet</th><th>Score</th><th>Band</th><th>Why it ranked</th></tr></thead>
       <tbody>${rankingRows}</tbody>
     </table>
-    ${ml && ml.ranking && ml.ranking.some((row) => row.discovered) ? `<p class="note">A discovery share is measured inside one token contract: it is the largest of the wallet's per-token shares of the flow that reached it, so two wallets can each read 100% when they carry different tokens.</p>` : ""}
+
+    <h2>Found by discovery</h2>
+    <p class="lede">Wallets the trace never reached, ordered by share of the traced flow. A share is measured inside one token contract, so the contract address identifies the token and the symbol in brackets is only its self-declared name.</p>
+    <table class="rank">
+      <thead><tr><th>#</th><th>Wallet</th><th>Share of flow</th><th>Of the case</th><th>Score</th><th>Band</th></tr></thead>
+      <tbody>${discoveredRows}</tbody>
+    </table>
 
     <h2>Key metrics</h2>
     <div class="metrics">${metricCells}</div>
@@ -1699,4 +1787,4 @@ function debounce(callback, delay) {
     window.clearTimeout(timeoutId);
     timeoutId = window.setTimeout(() => callback(...args), delay);
   };
-}
+              }
