@@ -95,6 +95,10 @@ class DiscoveryTrail:
     # always be read as "100% of USDT" rather than a bare percentage.
     flow_share: dict[str, float] = field(default_factory=dict)
     flow_token: dict[str, str] = field(default_factory=dict)
+    # The share weighted by how much of each token this case actually traced, so a
+    # dust token cannot outrank the token the case is about. This is the number the
+    # budget selects on and the discovery section is ordered by.
+    flow_weight: dict[str, float] = field(default_factory=dict)
     cold: list[tuple[str, str]] = field(default_factory=list)
     visited: list[str] = field(default_factory=list)
 
@@ -139,12 +143,14 @@ class ExpansionDiscovery:
         already_cold: set[str] = set()
 
         best_tokens: dict[str, dict[str, float]] = {}
+        case_weights = self._case_token_weights(events)
+        # The case target holds all of every token it moved, so each token starts at 1.0
+        # and splits from there, token by token.
+        root_shares = {contract: 1.0 for contract in case_weights}
+        best_tokens.update(self._split(events, root, root_shares))
         frontier = {
-            child: max(split.values())
-            for child, split in self._split(events, root, 1.0).items()
+            child: self._weight(split, case_weights) for child, split in best_tokens.items()
         }
-        for child, split in self._split(events, root, 1.0).items():
-            best_tokens[child] = dict(split)
         for event in events:
             trail.token_symbols.setdefault(event.contract_address.lower(), event.token_symbol)
         for hop in range(1, self.budget.depth + 1):
@@ -164,8 +170,10 @@ class ExpansionDiscovery:
                         already_cold.add(address)
                         trail.cold.append((address, COLD_THRESHOLD))
                     continue
-                trail.flow_share[address] = share
-                trail.flow_by_token[address] = dict(best_tokens.get(address, {}))
+                token_shares = dict(best_tokens.get(address, {}))
+                trail.flow_by_token[address] = token_shares
+                trail.flow_share[address] = max(token_shares.values(), default=0.0)
+                trail.flow_weight[address] = self._weight(token_shares, case_weights)
                 trail.flow_token[address] = self._top_token(
                     best_tokens.get(address, {}), trail.token_symbols
                 )
@@ -182,7 +190,20 @@ class ExpansionDiscovery:
                     trail.events.append(event.model_copy(update={"depth": min(hop, 4)}))
                 for event in history:
                     trail.token_symbols.setdefault(event.contract_address.lower(), event.token_symbol)
-                children = self._split(history, address, share)
+                # A wallet that converts the flow into another token would drop off the
+                # trail if only tokens we saw it receive were followed, so a token it
+                # moves without our having seen it arrive is attributed at the wallet's
+                # headline share. That keeps the leg visible and still never lets a child
+                # exceed its parent.
+                headline = max(token_shares.values(), default=0.0)
+                outgoing_shares = {
+                    event.contract_address.lower(): token_shares.get(
+                        event.contract_address.lower(), headline
+                    )
+                    for event in history
+                    if event.from_address.lower() == address
+                }
+                children = self._split(history, address, outgoing_shares)
                 if not children:
                     trail.cold.append((address, COLD_HELD))
                 for child, split in children.items():
@@ -191,7 +212,9 @@ class ExpansionDiscovery:
                     entry = best_tokens.setdefault(child, {})
                     for contract, token_share in split.items():
                         entry[contract] = max(entry.get(contract, 0.0), token_share)
-                    next_frontier[child] = max(next_frontier.get(child, 0.0), max(entry.values()))
+                    next_frontier[child] = max(
+                        next_frontier.get(child, 0.0), self._weight(entry, case_weights)
+                    )
             frontier = next_frontier
             if hop == self.budget.depth and frontier:
                 for address in frontier:
@@ -199,6 +222,33 @@ class ExpansionDiscovery:
 
         trail.cold.sort(key=lambda item: (item[1], item[0]))
         return trail
+
+    @staticmethod
+    def _case_token_weights(events: list[DecodedTransferEvent]) -> dict[str, float]:
+        """How much of this case each token contract accounts for.
+
+        Counted in transfers rather than amounts, because amounts in different
+        tokens cannot be compared without a price. The result is a share of the
+        case's own traced transfers, so the token the case is mostly about carries
+        the most weight and a token that appears once carries almost none.
+        """
+
+        counts: dict[str, int] = {}
+        for event in events:
+            contract = event.contract_address.lower()
+            counts[contract] = counts.get(contract, 0) + 1
+        total = sum(counts.values())
+        if not total:
+            return {}
+        return {contract: count / total for contract, count in counts.items()}
+
+    @staticmethod
+    def _weight(split: dict[str, float], case_weights: dict[str, float]) -> float:
+        """A wallet's per-token shares, weighted by how much of the case each token is."""
+
+        if not split:
+            return 0.0
+        return min(1.0, sum(share * case_weights.get(contract, 0.0) for contract, share in split.items()))
 
     @staticmethod
     def _top_token(split: dict[str, float], symbols: dict[str, str]) -> str:
@@ -211,7 +261,7 @@ class ExpansionDiscovery:
 
     @staticmethod
     def _split(
-        events: list[DecodedTransferEvent], address: str, share: float
+        events: list[DecodedTransferEvent], address: str, parent_shares: dict[str, float]
     ) -> dict[str, dict[str, float]]:
         """Split ``share`` across a wallet's outgoing transfers, per token contract.
 
@@ -233,16 +283,26 @@ class ExpansionDiscovery:
                 key = event.contract_address.lower()
                 totals[key] = totals.get(key, 0.0) + event.amount
 
-        split: dict[str, dict[str, float]] = {}
+        # Sum a child's transfers in a token before dividing, so four transfers to the
+        # same address count as what they are: one recipient taking the whole outflow,
+        # not four recipients taking a quarter each.
+        amounts: dict[str, dict[str, float]] = {}
         for event in events:
             if event.from_address.lower() != address:
                 continue
-            contract = event.contract_address.lower()
-            total = totals.get(contract, 0.0)
-            if total <= 0:
-                continue
             child = event.to_address.lower()
-            candidate = min(share * event.amount / total, share)
-            entry = split.setdefault(child, {})
-            entry[contract] = max(entry.get(contract, 0.0), candidate)
+            contract = event.contract_address.lower()
+            entry = amounts.setdefault(child, {})
+            entry[contract] = entry.get(contract, 0.0) + event.amount
+
+        split: dict[str, dict[str, float]] = {}
+        for child, per_token in amounts.items():
+            for contract, amount in per_token.items():
+                total = totals.get(contract, 0.0)
+                parent_share = parent_shares.get(contract, 0.0)
+                if total <= 0 or parent_share <= 0:
+                    continue
+                split.setdefault(child, {})[contract] = min(
+                    parent_share * amount / total, parent_share
+                )
         return split
