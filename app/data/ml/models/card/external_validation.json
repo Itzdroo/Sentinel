@@ -1,0 +1,33 @@
+{
+  "generated_from": "transcribed from the model card on 2026-12-16 because the labelled dataset is not in the repo; rerun scripts/ml/evaluate.py --write-card to refresh",
+  "rows": [
+    {
+      "label": "Holdout scam wallets",
+      "n": 44,
+      "mean_score": 0.753,
+      "share_high_band": 0.432,
+      "share_medium_band": 0.591
+    },
+    {
+      "label": "Holdout ordinary wallets",
+      "n": 40,
+      "mean_score": 0.253,
+      "share_high_band": 0.025,
+      "share_medium_band": 0.05
+    },
+    {
+      "label": "Etherscan \"Hack Alert\" tags",
+      "n": 78,
+      "mean_score": 0.772,
+      "share_high_band": 0.282,
+      "share_medium_band": 0.5
+    },
+    {
+      "label": "OFAC sanctioned addresses",
+      "n": 61,
+      "mean_score": 0.576,
+      "share_high_band": 0.23,
+      "share_medium_band": 0.344
+    }
+  ]
+}
