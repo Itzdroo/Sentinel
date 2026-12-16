@@ -480,3 +480,33 @@ def test_the_threshold_reads_the_wallets_own_share_not_the_case_weight() -> None
     assert trail.flow_weight[LEAF] == pytest.approx(0.2)
     assert trail.flow_weight[FAR] == pytest.approx(0.8)
     assert (LEAF, COLD_THRESHOLD) not in trail.cold
+
+
+def test_a_tie_on_share_is_broken_toward_the_token_the_case_is_about() -> None:
+    """An impostor contract at 1.0 must not be named as the headline token."""
+
+    impostor = "0x" + "b" * 40
+    case = [
+        event(VICTIM, HOP, 100.0, 1),
+        event_on(OTHER_TOKEN, VICTIM, HOP, 10.0, 2, log_index=1),
+        event_on(OTHER_TOKEN, VICTIM, HOP, 10.0, 3, log_index=2),
+    ]
+    provider = StubProvider(
+        {
+            HOP: [
+                # all of the token the case is about, and all of an impostor that
+                # appears nowhere in the case
+                event_on(OTHER_TOKEN, HOP, LEAF, 10.0, 4),
+                event_on(impostor, HOP, LEAF, 10.0, 5, log_index=1),
+            ]
+        }
+    )
+    trail = ExpansionDiscovery(provider, DiscoveryBudget(depth=2, wallets=10, min_share=0.0)).expand(
+        case, VICTIM
+    )
+
+    assert trail.flow_share[LEAF] == pytest.approx(1.0)
+    # Both tokens are at 1.0, so the tie goes to the one carrying case weight.
+    assert trail.flow_token[LEAF] == "USDT"
+    assert trail.flow_by_token[LEAF][impostor] == pytest.approx(1.0)
+    assert trail.flow_weight[LEAF] > 0.0
