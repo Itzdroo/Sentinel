@@ -264,11 +264,36 @@ def test_the_cold_trail_note_reads_as_one_sentence() -> None:
     trail = ExpansionDiscovery(provider, DiscoveryBudget(depth=1, wallets=10, min_share=0.0)).expand(
         case, VICTIM
     )
-    note = trail.note()
+    note = trail.note(ranked=1)
     assert note is not None
-    assert note.startswith("Discovery followed the flow through 1 wallet(s) and added 1 transfer(s)")
+    assert note.startswith(
+        "Discovery followed the flow through 1 wallet(s) and ranks 1 of them, "
+        "adding 1 transfer(s) to the assessment"
+    )
     assert "; the trail goes cold: " in note
     assert not note.endswith(";;")
+
+
+def test_the_note_and_the_section_report_the_same_numbers() -> None:
+    """A sentence and a table that disagree make a reviewer distrust the page."""
+
+    from app.services.graph_builder import GraphConstructionFactory
+    from app.services.ml.engine import MlRiskEngine
+
+    case = [event(VICTIM, HOP, 100.0, 1)]
+    graph = GraphConstructionFactory().build(case, max_depth=1)
+    provider = StubProvider({HOP: [event(HOP, LEAF, 95.0, 2), event_on(TOKEN, HOP, FAR, 5.0, 3, log_index=1)]})
+    discovery = ExpansionDiscovery(provider, DiscoveryBudget(depth=2, wallets=10, min_share=0.0))
+    assessment = MlRiskEngine().assess(
+        graph, case, [], target=VICTIM, profile="defi_audit", discovery=discovery
+    )
+
+    assert assessment.discovery_note is not None
+    assert f"ranks {len(assessment.discovery_ranking)} of them" in assessment.discovery_note
+    # The two counts add up, and the traced count matches the pool the ranking comes from.
+    assert assessment.wallets_scored + assessment.discovered_wallets >= len(assessment.ranking)
+    assert all(not row.discovered for row in assessment.ranking)
+    assert all(row.discovered for row in assessment.discovery_ranking)
 
 
 def test_each_share_carries_its_token() -> None:
