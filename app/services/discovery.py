@@ -1,6 +1,6 @@
-"""Address-centric discovery: follow the money instead of scanning blocks.
+"""Address-centric discovery: follow the value, stop at the exits.
 
-A case starts from a block window, and the window is a slice of time rather than a
+A case starts from a block window, and a window is a slice of time rather than a
 slice of the flow. Measured on 229 labelled scam wallets, a window starting at the
 suspect's first inbound transfer shows 3.6% of that suspect's downstream
 counterparties at the deployed five-block cap, 12.9% at 100 blocks, and 40.6% at
@@ -8,27 +8,30 @@ counterparties at the deployed five-block cap, 12.9% at 100 blocks, and 40.6% at
 transfers over days, so widening the window mostly buys time that does not contain
 the next hop.
 
-This module walks the transfers instead. It starts at the case target, fetches the
-history of the wallets it can reach, takes their outgoing counterparties, and
-repeats breadth-first. Recall is then bounded by depth and by how many pages of a
-wallet's history we fetch, both of which are settings, rather than by which blocks
-the user happened to type.
+This module walks the transfers instead, and it walks them by value. Each wallet
+that receives part of the traced flow carries a share of it, and that share splits
+across that wallet's own outgoing transfers in proportion to the amounts moved. The
+share is unit-safe because it never adds amounts across tokens: every split happens
+inside one token contract, against that wallet's own outflow in that token.
 
-It is bounded on purpose, because every visited wallet is an API call:
+Two consequences matter for a filing:
 
-* depth and a per-case wallet budget are configuration;
-* only outgoing counterparties are followed, which is both the investigative
-  question ("where did the funds go") and the narrower fan-out (median 8 outgoing
-  counterparties against 20 in both directions);
-* it reuses the wallet-history provider and its TTL cache, so a wallet fetched for
-  discovery is already fetched for scoring;
-* it never rewrites the case's own trace: discovered events are added to the
-  assessment, not to the evidence the user traced.
+* selection inside the wallet budget is by share of the traced flow, so a case that
+  hits the cap keeps the wallets carrying the most of the money rather than the
+  first ones found;
+* the walk records where the trail goes cold, and why - a known exchange, a wallet
+  still holding what it received, a share below the threshold, the depth limit, or
+  the wallet budget.
+
+Everything is bounded on purpose, because every visited wallet is an API call:
+depth, a per-case wallet budget and a minimum share are all configuration, and the
+provider it uses is the same wallet-history provider (and TTL cache) the scoring
+path uses, so a wallet fetched here is already fetched for scoring.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.models.schemas import DecodedTransferEvent
 
@@ -38,6 +41,21 @@ DEFAULT_DISCOVERY_DEPTH = 2
 # The median depth-2 walk from a suspect visits 73 wallets, so this default caps a
 # p90 case without clipping a normal one.
 DEFAULT_DISCOVERY_WALLETS = 75
+DEFAULT_MIN_SHARE = 0.01
+
+COLD_EXCHANGE = "known_exchange"
+COLD_HELD = "held_position"
+COLD_THRESHOLD = "below_threshold"
+COLD_DEPTH = "past_depth"
+COLD_BUDGET = "past_wallet_budget"
+
+COLD_LABELS = {
+    COLD_EXCHANGE: "reached a known exchange",
+    COLD_HELD: "still holding what they received",
+    COLD_THRESHOLD: "received less than the value threshold",
+    COLD_DEPTH: "past the discovery depth",
+    COLD_BUDGET: "past the per-case wallet budget",
+}
 
 
 @dataclass(frozen=True)
@@ -46,66 +64,131 @@ class DiscoveryBudget:
 
     depth: int = DEFAULT_DISCOVERY_DEPTH
     wallets: int = DEFAULT_DISCOVERY_WALLETS
+    min_share: float = DEFAULT_MIN_SHARE
 
     def __post_init__(self) -> None:
         if not 0 <= self.depth <= MAX_DISCOVERY_DEPTH:
             raise ValueError(f"discovery depth must be 0-{MAX_DISCOVERY_DEPTH}, got {self.depth}")
         if not 1 <= self.wallets <= MAX_DISCOVERY_WALLETS:
             raise ValueError(f"discovery wallet budget must be 1-{MAX_DISCOVERY_WALLETS}, got {self.wallets}")
+        if not 0.0 <= self.min_share < 1.0:
+            raise ValueError(f"discovery minimum share must be in [0, 1), got {self.min_share}")
 
     @property
     def enabled(self) -> bool:
         return self.depth > 0
 
 
+@dataclass
+class DiscoveryTrail:
+    """What a walk found, how much of the flow each wallet carries, and where it stopped."""
+
+    events: list[DecodedTransferEvent] = field(default_factory=list)
+    flow_share: dict[str, float] = field(default_factory=dict)
+    cold: list[tuple[str, str]] = field(default_factory=list)
+    visited: list[str] = field(default_factory=list)
+
+    def note(self) -> str | None:
+        if not self.visited and not self.cold:
+            return None
+        parts = [f"Discovery followed the flow through {len(self.visited)} wallet(s)"]
+        if self.events:
+            parts.append(f"and added {len(self.events)} transfer(s) to the assessment")
+        counts: dict[str, int] = {}
+        for _, reason in self.cold:
+            counts[reason] = counts.get(reason, 0) + 1
+        if counts:
+            cold = ", ".join(
+                f"{counts[reason]} {COLD_LABELS.get(reason, reason)}" for reason in sorted(counts)
+            )
+            parts.append(f"the trail goes cold: {cold}")
+        return "; ".join(parts) + "."
+
+
 class ExpansionDiscovery:
-    """Breadth-first walk outwards from the case target, outgoing transfers only."""
+    """Walk outwards from the case target, splitting value in proportion to transfers."""
 
     def __init__(self, provider, budget: DiscoveryBudget | None = None) -> None:
         self.provider = provider
         self.budget = budget or DiscoveryBudget()
-        self.last_visited: list[str] = []
 
-    def expand(self, events: list[DecodedTransferEvent], target: str) -> list[DecodedTransferEvent]:
-        """Events for the wallets reachable from ``target`` within the budget."""
-
+    def expand(
+        self,
+        events: list[DecodedTransferEvent],
+        target: str,
+        *,
+        exchange_addresses: frozenset[str] = frozenset(),
+    ) -> DiscoveryTrail:
+        trail = DiscoveryTrail()
         if self.provider is None or not self.budget.enabled or not events:
-            return []
+            return trail
 
-        known = {(event.tx_hash, event.log_index) for event in events}
         root = target.lower()
-        visited = {root}
-        frontier = self._recipients(events, root)
-        discovered: list[DecodedTransferEvent] = []
-        self.last_visited = []
+        exchanges = {address.lower() for address in exchange_addresses}
+        known = {(event.tx_hash, event.log_index) for event in events}
+        already_cold: set[str] = set()
 
+        frontier = self._split(events, root, 1.0)
         for hop in range(1, self.budget.depth + 1):
             if not frontier:
                 break
-            next_frontier: set[str] = set()
-            for address in sorted(frontier):
-                if len(self.last_visited) >= self.budget.wallets:
-                    break
-                if address in visited:
+            next_frontier: dict[str, float] = {}
+            for address, share in sorted(frontier.items(), key=lambda item: (-item[1], item[0])):
+                if address in trail.flow_share or address == root:
                     continue
-                visited.add(address)
-                self.last_visited.append(address)
+                if len(trail.visited) >= self.budget.wallets:
+                    if address not in already_cold:
+                        already_cold.add(address)
+                        trail.cold.append((address, COLD_BUDGET))
+                    continue
+                if share < self.budget.min_share:
+                    if address not in already_cold:
+                        already_cold.add(address)
+                        trail.cold.append((address, COLD_THRESHOLD))
+                    continue
+                trail.flow_share[address] = share
+                if address in exchanges:
+                    trail.cold.append((address, COLD_EXCHANGE))
+                    continue
+                trail.visited.append(address)
                 history = self.provider.history(address)
                 for event in history:
                     key = (event.tx_hash, event.log_index)
                     if key in known:
                         continue
                     known.add(key)
-                    discovered.append(event.model_copy(update={"depth": min(hop, 4)}))
-                next_frontier |= self._recipients(history, address)
-            frontier = {address for address in next_frontier if address not in visited}
+                    trail.events.append(event.model_copy(update={"depth": min(hop, 4)}))
+                children = self._split(history, address, share)
+                if not children:
+                    trail.cold.append((address, COLD_HELD))
+                for child, child_share in children.items():
+                    if child in trail.flow_share or child == root:
+                        continue
+                    next_frontier[child] = max(next_frontier.get(child, 0.0), child_share)
+            frontier = next_frontier
+            if hop == self.budget.depth and frontier:
+                for address in frontier:
+                    trail.cold.append((address, COLD_DEPTH))
 
-        return discovered
+        trail.cold.sort(key=lambda item: (item[1], item[0]))
+        return trail
 
     @staticmethod
-    def _recipients(events: list[DecodedTransferEvent], address: str) -> set[str]:
-        return {
-            event.to_address.lower()
-            for event in events
-            if event.from_address.lower() == address
-        }
+    def _split(events: list[DecodedTransferEvent], address: str, share: float) -> dict[str, float]:
+        """Split ``share`` across a wallet's outgoing transfers, per token contract."""
+
+        totals: dict[str, float] = {}
+        for event in events:
+            if event.from_address.lower() == address:
+                key = event.contract_address.lower()
+                totals[key] = totals.get(key, 0.0) + event.amount
+        split: dict[str, float] = {}
+        for event in events:
+            if event.from_address.lower() != address:
+                continue
+            total = totals.get(event.contract_address.lower(), 0.0)
+            if total <= 0:
+                continue
+            child = event.to_address.lower()
+            split[child] = split.get(child, 0.0) + share * event.amount / total
+        return split
