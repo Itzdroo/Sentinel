@@ -25,6 +25,8 @@ from app.models.schemas import (
     MlWalletRisk,
 )
 from app.services.ml.exit_hop import resolve_exit_hop
+from app.services.plain_text import amount as fmt_amount
+from app.services.plain_text import at_block, count as fmt_count
 from app.services.ml.features import build_profiles
 from app.services.ml.model import Driver, RiskModel
 
@@ -327,20 +329,6 @@ def _short(address: str) -> str:
     return address if len(address) <= 12 else f"{address[:6]}...{address[-4:]}"
 
 
-def _count(value: int, noun: str) -> str:
-    """Thousands separators and a real plural: "1,231 transfers", "1 transfer"."""
-
-    return f"{value:,} {noun}{'' if value == 1 else 's'}"
-
-
-def _amount(value: float) -> str:
-    if value >= 100:
-        return f"{value:,.0f}"
-    if value >= 1:
-        return f"{value:,.2f}"
-    return f"{value:,.4f}".rstrip("0").rstrip(".")
-
-
 def _event_when(events: list[DecodedTransferEvent], tx_hash: str) -> str | None:
     for event in events:
         if event.tx_hash == tx_hash and event.block_timestamp:
@@ -380,25 +368,30 @@ def _plain_summary(
             "landed on an exchange, a token contract or a known protocol."
         )
     else:
-        when = _event_when(traced_events, exit_hop.tx_hash)
+        stamp = next(
+            (
+                event.block_timestamp
+                for event in traced_events
+                if event.tx_hash == exit_hop.tx_hash and event.block_timestamp
+            ),
+            None,
+        )
         sentences.append(
-            "Funds first left the traced wallet "
-            + (f"on {when} " if when else "")
-            + f"(block {exit_hop.block_number:,}): "
-            + f"{_amount(exit_hop.amount)} {exit_hop.token_symbol} to {_short(exit_hop.address)}."
+            f"Funds first left the traced wallet {at_block(exit_hop.block_number, stamp)}: "
+            f"{fmt_amount(exit_hop.amount)} {exit_hop.token_symbol} to {_short(exit_hop.address)}."
         )
 
     if discovery_ranking:
         top = discovery_ranking[0]
         token = top.flow_token or "the traced token"
         sentences.append(
-            f"From there the money moved through {_count(len(discovery_ranking), 'further wallet')} "
+            f"From there the money moved through {fmt_count(len(discovery_ranking), 'further wallet')} "
             f"we found by following the transfers; the largest carried {top.flow_share:.0%} of the "
             f"{token} flow it received and sits at {_short(top.address)}."
         )
     elif trail is not None and trail.visited:
         sentences.append(
-            f"Discovery followed {_count(len(trail.visited), 'wallet')} beyond the traced one and none "
+            f"Discovery followed {fmt_count(len(trail.visited), 'wallet')} beyond the traced one and none "
             "of them carried a further share of the flow we could rank."
         )
 
@@ -410,17 +403,17 @@ def _plain_summary(
         if counts.get("held_position"):
             held = counts["held_position"]
             stops.append(
-                f"{_count(held, 'wallet')} still holding what {'it' if held == 1 else 'they'} received"
+                f"{fmt_count(held, 'wallet')} still holding what {'it' if held == 1 else 'they'} received"
             )
         if counts.get("known_exchange"):
-            stops.append(f"{_count(counts['known_exchange'], 'wallet')} that reached a known exchange")
+            stops.append(f"{fmt_count(counts['known_exchange'], 'wallet')} that reached a known exchange")
         if counts.get("below_threshold"):
-            stops.append(f"{_count(counts['below_threshold'], 'wallet')} below the value threshold")
+            stops.append(f"{fmt_count(counts['below_threshold'], 'wallet')} below the value threshold")
         if counts.get("past_depth") and budget is not None:
-            stops.append(f"{_count(counts['past_depth'], 'wallet')} beyond the {budget.depth}-hop limit")
+            stops.append(f"{fmt_count(counts['past_depth'], 'wallet')} beyond the {budget.depth}-hop limit")
         if counts.get("past_wallet_budget") and budget is not None:
             stops.append(
-                f"{_count(counts['past_wallet_budget'], 'wallet')} beyond the "
+                f"{fmt_count(counts['past_wallet_budget'], 'wallet')} beyond the "
                 f"{budget.wallets}-wallet limit"
             )
         if stops:
@@ -434,7 +427,7 @@ def _plain_summary(
             f"at block {low:,}" if low == high else f"between blocks {low:,} and {high:,}"
         )
         limits.append(
-            f"The case itself traced {_count(len(traced_events), 'transfer')} {where}, so anything "
+            f"The case itself traced {fmt_count(len(traced_events), 'transfer')} {where}, so anything "
             "outside that range is not in it"
         )
     if trail is not None and trail.events:
@@ -455,7 +448,7 @@ def _plain_summary(
     if shared:
         symbol, contracts = sorted(shared.items(), key=lambda item: (-len(item[1]), item[0]))[0]
         limits.append(
-            f"{symbol} is used by {_count(len(contracts), 'different token contract')} here, so read "
+            f"{symbol} is used by {fmt_count(len(contracts), 'different token contract')} here, so read "
             "the contract address rather than the ticker"
         )
     if limits:
@@ -473,11 +466,13 @@ def _note(exit_hop: ExitHop | None, ranked: int, model: RiskModel, findings: int
         )
     else:
         parts.append(
-            f"{ranked} wallet(s) ranked downstream of the exit hop. Scores use only the transfer "
+            f"{fmt_count(ranked, 'wallet')} ranked downstream of the exit hop. Scores use only the transfer "
             "behaviour of each wallet, and every entry lists the features that drove it."
         )
     if findings:
-        parts.append(f"{findings} rule finding(s) on this case are reported separately from the score.")
+        parts.append(
+            f"{fmt_count(findings, 'rule finding')} on this case are reported separately from the score."
+        )
     if model.caveat:
         parts.append(model.caveat)
     return " ".join(parts)
