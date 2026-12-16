@@ -53,6 +53,7 @@ class MlRiskEngine:
         *,
         target: str,
         profile: str = "incident_response",
+        chain_facts=None,
         exchange_addresses: frozenset[str] = frozenset(),
         protocol_addresses: frozenset[str] = frozenset(),
         narrow_block_window: int = 2,
@@ -77,6 +78,21 @@ class MlRiskEngine:
             # The root is the victim in incident response: reported as the case
             # target, never scored as a suspect. Audit profiles review it.
             excluded.add(target.lower())
+        if chain_facts is not None:
+            # Only the wallets that can appear in the ranking get a chain lookup:
+            # a lifetime count costs a request per address and most addresses in
+            # a case are counterparties nobody will ever look at.
+            candidates = [
+                address
+                for address in profiles
+                if address not in excluded and address not in {target.lower()}
+            ]
+            lifetime = chain_facts.lifetime_map(candidates)
+            if lifetime:
+                profiles = build_profiles(
+                    events, narrow_block_window=narrow_block_window, lifetime_transfers=lifetime
+                )
+
         node_lookup = _lowercase_nodes(graph)
         # Incident response walks down from the exit hop; the audit profiles
         # review the whole traced graph, so every wallet is eligible there.
