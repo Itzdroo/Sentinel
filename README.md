@@ -145,7 +145,7 @@ A first request that produces everything, including the risk panel:
 
 Source-available under the **Business Source License 1.1** (see [`LICENSE`](LICENSE), and [`LICENSE-SUMMARY.md`](LICENSE-SUMMARY.md) for the short version).
 
-You can read the code, run it, change it and share it. You cannot offer Sentinel, or a product built mainly out of it, as a competing commercial product until the change date, which is **2030-12-16**. On that date the licence converts to Apache 2.0 and those restrictions go away.
+You can read the code, run it, change it and share it. You can run it in production to work the cases you or your organisation handle, including commercial and law-enforcement work. What you cannot do is offer Sentinel, or a product built mainly on it, to other people on a paid or hosted basis as an alternative to ours. That restriction ends on the change date, **2030-12-16**, when the licence converts to the Mozilla Public License 2.0.
 
 The Business Source License is not an open source licence. It is source-available, and it becomes open source on the change date.
 
