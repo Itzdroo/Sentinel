@@ -373,13 +373,21 @@ def build_external(client: BlockscoutClient, budget: float) -> None:
 
 
 def main() -> None:
+    global WINDOW_BLOCKS
     parser = argparse.ArgumentParser()
     parser.add_argument("--stage", choices=["positives", "negatives", "holders", "external"], required=True)
     parser.add_argument("--wanted", type=int, default=320)
     parser.add_argument("--budget-seconds", type=float, default=90.0)
     parser.add_argument("--pause", type=float, default=0.25)
     parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument(
+        "--window-blocks",
+        type=int,
+        default=WINDOW_BLOCKS,
+        help="blocks per scoring window; 0 means a wallet's whole history",
+    )
     args = parser.parse_args()
+    WINDOW_BLOCKS = args.window_blocks
 
     args_workers[0] = max(1, args.workers)
     client = BlockscoutClient(CACHE_DIR / "blockscout", pause=args.pause)
