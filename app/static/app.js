@@ -313,13 +313,49 @@ function renderMlRisk(ml) {
     hopBox.append(empty);
   }
 
-  list.replaceChildren(...(ml.ranking || []).map(renderRankRow));
+  renderDiscovery(ml);
+  const traced = tracedWallets();
+  list.replaceChildren(...(ml.ranking || []).map((row) => renderRankRow(row, traced)));
   note.textContent = `Ranking signal, not a probability. ${ml.note}`;
 }
 
-function renderRankRow(row) {
+// Wallets the trace itself reached. Discovery only adds edges to the engine's working
+// copy, so a wallet the report draws is one the investigator traced; a ranked wallet
+// that is not drawn was found by discovery.
+function tracedWallets() {
+  const nodes = state.payload?.nodes || [];
+  return new Set(nodes.map((node) => String(node.id).toLowerCase()));
+}
+
+function renderDiscovery(ml) {
+  const block = document.querySelector("#ml-discovery");
+  const text = document.querySelector("#ml-discovery-note");
+  const count = document.querySelector("#ml-discovery-count");
+  if (!block || !text || !count) return;
+  const sentence = (ml.discovery_note || "").trim();
+  if (!sentence) {
+    block.hidden = true;
+    text.textContent = "";
+    count.textContent = "";
+    return;
+  }
+  block.hidden = false;
+  text.textContent = sentence;
+  const found = Number(ml.discovered_wallets || 0);
+  count.textContent = found ? `${found} wallet${found === 1 ? "" : "s"} added to the ranking` : "";
+  count.hidden = !found;
+}
+
+function formatShare(value) {
+  const percent = Number(value) * 100;
+  if (!Number.isFinite(percent)) return "";
+  return `${percent.toFixed(percent >= 10 ? 1 : 2)}%`;
+}
+
+function renderRankRow(row, traced) {
   const item = document.createElement("li");
-  item.className = "rank-row";
+  const found = Boolean(row.discovered) && !(traced && traced.has(String(row.address).toLowerCase()));
+  item.className = found ? "rank-row is-discovered" : "rank-row";
 
   const index = document.createElement("span");
   index.className = "rank-index";
@@ -336,7 +372,11 @@ function renderRankRow(row) {
   const hops = row.hops_from_exit_hop
     ? ` \u00b7 ${row.hops_from_exit_hop} hop${row.hops_from_exit_hop > 1 ? "s" : ""} from exit`
     : "";
-  meta.textContent = `${row.band} risk${hops}`;
+  meta.textContent = `${row.band} risk${hops} `;
+  const tag = document.createElement("span");
+  tag.className = found ? "rank-tag rank-tag-found" : "rank-tag";
+  tag.textContent = found ? "found by discovery" : "traced";
+  meta.append(tag);
   const drivers = document.createElement("span");
   drivers.className = "rank-drivers";
   const ordered = [...(row.drivers || [])].sort((a, b) => b.contribution - a.contribution);
@@ -347,7 +387,15 @@ function renderRankRow(row) {
         `${driver.label} ${formatDriverValue(driver)} ${driver.contribution >= 0 ? "+" : "\u2212"}${Math.abs(driver.contribution).toFixed(2)}`,
     )
     .join(" \u00b7 ");
-  body.append(address, meta, drivers);
+  body.append(address, meta);
+  if (found && row.flow_share !== null && row.flow_share !== undefined) {
+    const share = document.createElement("span");
+    share.className = "rank-share";
+    share.textContent = `${formatShare(row.flow_share)} of the flow`;
+    share.title = "Share of the traced flow this wallet carries, as discovery split it.";
+    body.append(share);
+  }
+  body.append(drivers);
 
   const score = document.createElement("span");
   score.className = "rank-score";
@@ -1319,6 +1367,7 @@ function buildReportHtml(payload) {
   const metadata = payload.metadata || {};
   const anomalies = payload.anomalies || [];
   const ml = payload.ml_risk || null;
+  const traced = tracedWallets();
   const generated = new Date().toLocaleString();
 
   const hopBlock = ml && ml.exit_hop
@@ -1328,6 +1377,13 @@ function buildReportHtml(payload) {
          <div class="hop-meta">${escapeHtml(formatAmount(ml.exit_hop.amount))} ${escapeHtml(ml.exit_hop.token_symbol)} left at block ${ml.exit_hop.block_number}</div>
        </div>`
     : `<p class="muted">No exit hop: every transfer out of the traced wallet landed on an exchange or a contract.</p>`;
+
+  const discoveryBlock = ml && ml.discovery_note
+    ? `<div class="discovery">
+         <div class="discovery-label">Discovery${Number(ml.discovered_wallets || 0) ? ` &middot; ${Number(ml.discovered_wallets)} wallet${Number(ml.discovered_wallets) === 1 ? "" : "s"} added` : ""}</div>
+         <p>${escapeHtml(ml.discovery_note)}</p>
+       </div>`
+    : "";
 
   const rankingRows = ml && ml.ranking && ml.ranking.length
     ? ml.ranking
@@ -1339,16 +1395,22 @@ function buildReportHtml(payload) {
                 `${escapeHtml(driver.label)} ${driver.contribution >= 0 ? "+" : "&minus;"}${Math.abs(driver.contribution).toFixed(2)}`,
             )
             .join(" &middot; ");
-          return `<tr>
+          const found = Boolean(row.discovered) && !traced.has(String(row.address).toLowerCase());
+          const share = found && row.flow_share !== null && row.flow_share !== undefined
+            ? ` &middot; ${formatShare(row.flow_share)} of the flow`
+            : "";
+          const source = found ? `found by discovery${share}` : "traced";
+          return `<tr class="${found ? "found" : "traced"}">
             <td class="num">${String(row.rank).padStart(2, "0")}</td>
             <td class="addr">${escapeHtml(row.address)}</td>
             <td class="num">${row.score.toFixed(2)}</td>
             <td>${escapeHtml(row.band)}</td>
+            <td class="src">${source}</td>
             <td class="why">${why}</td>
           </tr>`;
         })
         .join("")
-    : `<tr><td colspan="5" class="muted">No ranked wallets for this case.</td></tr>`;
+    : `<tr><td colspan="6" class="muted">No ranked wallets for this case.</td></tr>`;
 
   const metricCells = Object.entries(report.key_metrics || {})
     .map(([key, value]) => `<div class="metric"><span>${escapeHtml(titleCase(key))}</span>${escapeHtml(String(value))}</div>`)
@@ -1412,6 +1474,14 @@ function buildReportHtml(payload) {
       .num, .addr { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
       .addr { word-break: break-all; }
       .why { color: #6f6a5f; }
+      .src { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 9px;
+        letter-spacing: 0.04em; color: #6f6a5f; }
+      tr.found .src { color: #b8471f; }
+      tr.found td { background: #f3eee6; }
+      .discovery { border-left: 2px solid #6f6a5f; padding: 4px 0 4px 14px; margin: 0 0 16px; }
+      .discovery-label { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 9px;
+        letter-spacing: 0.22em; text-transform: uppercase; color: #6f6a5f; }
+      .discovery p { margin: 3px 0 0; max-width: 78ch; }
       .metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; background: #e6e0d5; }
       .metric { background: #faf8f4; padding: 8px 10px; }
       .metric span { display: block; font-family: ui-monospace, "SF Mono", Menlo, monospace;
@@ -1440,8 +1510,9 @@ function buildReportHtml(payload) {
 
     <h2>Where the money went</h2>
     ${hopBlock}
+    ${discoveryBlock}
     <table class="rank">
-      <thead><tr><th>#</th><th>Wallet</th><th>Score</th><th>Band</th><th>Why it ranked</th></tr></thead>
+      <thead><tr><th>#</th><th>Wallet</th><th>Score</th><th>Band</th><th>Source</th><th>Why it ranked</th></tr></thead>
       <tbody>${rankingRows}</tbody>
     </table>
 
@@ -1603,4 +1674,4 @@ function debounce(callback, delay) {
     window.clearTimeout(timeoutId);
     timeoutId = window.setTimeout(() => callback(...args), delay);
   };
-}
+  }
