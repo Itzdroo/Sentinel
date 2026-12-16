@@ -5,18 +5,18 @@
       "file": "risk_model-0.2.0.json",
       "trained_at": "2026-12-16",
       "feature_schema_version": "cupel.ml.v3",
-      "dataset_hash": "6ca2c1dc4bd09a89",
-      "holdout_roc_auc": 0.7784,
-      "holdout_pr_auc": 0.7768,
+      "dataset_hash": "adc0c46093b1b72a",
+      "holdout_roc_auc": 0.977,
+      "holdout_pr_auc": 0.9798,
       "features": [
-        "window_share",
         "value_retention",
-        "roundtrip_ratio",
-        "activity_rate",
+        "burst_ratio",
+        "counterparty_breadth",
         "token_breadth",
-        "active_span",
         "same_block_ratio",
-        "burst_ratio"
+        "activity_volume",
+        "sender_only_share",
+        "max_fanout"
       ]
     },
     {
@@ -24,21 +24,21 @@
       "file": "risk_model-0.3.0.json",
       "trained_at": "2026-12-16",
       "feature_schema_version": "cupel.ml.v3",
-      "dataset_hash": "6ca2c1dc4bd09a89",
-      "holdout_roc_auc": 0.7784,
-      "holdout_pr_auc": 0.7768,
+      "dataset_hash": "adc0c46093b1b72a",
+      "holdout_roc_auc": 0.977,
+      "holdout_pr_auc": 0.9798,
       "features": [
-        "window_share",
         "value_retention",
-        "roundtrip_ratio",
-        "activity_rate",
+        "burst_ratio",
+        "counterparty_breadth",
         "token_breadth",
-        "active_span",
         "same_block_ratio",
-        "burst_ratio"
+        "activity_volume",
+        "sender_only_share",
+        "max_fanout"
       ],
       "provisional": true,
-      "note": "research artifact: lower holdout than v2, do not deploy"
+      "window": "whole fetched history (not a 5-block case window)"
     }
   ]
 }
