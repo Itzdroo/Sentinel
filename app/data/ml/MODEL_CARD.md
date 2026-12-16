@@ -98,6 +98,37 @@ what transfer looks like: the lists overlap but are not the same thing, and Ethe
 whether a hack-tagged address is the attacker, an intermediary or a loss address. A model that scored
 them as high as its training positives would be suspicious, not impressive.
 
+## Window-relative features: what share of a wallet's life this window sees
+
+Absolute transfer counts cannot tell a payment processor from a scam wallet: 400 transfers in a case
+window is a sliver of a processor's 400,000 and the whole life of a wallet opened last week. The
+model now measures the ratio instead.
+
+Three features, schema `sentinel.ml.v3`:
+
+| Feature | Definition | Why |
+| --- | --- | --- |
+| `window_share` | transfers in this window / lifetime transfers | 0.001 for a processor, 1.0 for a young wallet |
+| `account_age_days` | days between the wallet's first and last observed transfer | a wallet opened for one job is young |
+| `activity_rate` | lifetime transfers per day of age | separates a burst from a habit |
+
+Lifetime counts come from Blockscout's per-address counters, floored at what was actually fetched so
+a missing counter can never make a wallet look quieter than it is. Features are now computed on the
+busiest five-block slice of a wallet's history, which is what a case actually shows the model, rather
+than on its whole history.
+
+**What it did to the numbers.** On the real holdout, with the window features and capped wallets kept
+in the sample: ROC AUC 0.778, PR AUC 0.777, precision at 25 0.760, recall at 1% FPR 0.211, on 114
+holdout wallets from 378 labelled. `window_share` is the first feature the selection step picks, so
+it carries real signal.
+
+**Two things this does not yet do.** The windowed model scores *lower* than the previous v2 model
+(0.872), which measured a wallet's whole history rather than a five-block slice, so the windowing is
+not yet a win on its own and needs a larger sample before it can be called one. And synthetic
+training still degrades the real holdout: with the window features the damage fell from -0.088 to
+-0.036 ROC AUC, which is progress and still not good enough to ship. The v2 artifact remains the
+deployed model until a v3 run beats it on the real holdout.
+
 ## Adversarial synthetic training: tried, measured, and it did not help
 
 The real labels can only show the shapes that happened to occur in them, and the model has no benign
