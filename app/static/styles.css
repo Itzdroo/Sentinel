@@ -1,4 +1,4 @@
-/* Sentinel UI.
+/* Cupel UI.
  *
  * One structural layer; the colour, type and spacing tokens live in themes.css
  * and are swapped by <html data-theme>. Nothing here hardcodes a theme colour.

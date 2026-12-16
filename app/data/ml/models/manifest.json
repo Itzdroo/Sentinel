@@ -4,7 +4,7 @@
       "version": "0.2.0",
       "file": "risk_model-0.2.0.json",
       "trained_at": "2026-12-15",
-      "feature_schema_version": "sentinel.ml.v2",
+      "feature_schema_version": "cupel.ml.v2",
       "dataset_hash": "09d8f3a90edbb9a7",
       "holdout_roc_auc": 0.8716,
       "holdout_pr_auc": 0.9045,

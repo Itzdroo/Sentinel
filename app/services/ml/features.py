@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from app.models.schemas import DecodedTransferEvent
 
 
-FEATURE_SCHEMA_VERSION = "sentinel.ml.v2"
+FEATURE_SCHEMA_VERSION = "cupel.ml.v2"
 MAX_RATIO = 10.0
 
 # Ordered (name, plain-language label). The order is part of the model-file

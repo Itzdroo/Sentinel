@@ -24,9 +24,9 @@ def create_app() -> FastAPI:
     if settings.public_demo:
         # Public demo: hide the auto-generated API docs so the disabled
         # case/watchlist/complaint endpoints are not advertised.
-        app = FastAPI(title="Smart Contract Flow Analyzer", version="0.1.0", docs_url=None, redoc_url=None, openapi_url=None)
+        app = FastAPI(title="Cupel", version="0.1.0", docs_url=None, redoc_url=None, openapi_url=None)
     else:
-        app = FastAPI(title="Smart Contract Flow Analyzer", version="0.1.0")
+        app = FastAPI(title="Cupel", version="0.1.0")
     app.state.settings = settings
     app.state.analyzer = FlowAnalyzer(settings)
     app.state.analytics = AnalyticsStore(

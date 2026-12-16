@@ -1,8 +1,8 @@
 {
-  "name": "sentinel-ml-risk",
+  "name": "cupel-ml-risk",
   "version": "0.2.0",
   "trained_at": "2026-12-15",
-  "feature_schema_version": "sentinel.ml.v2",
+  "feature_schema_version": "cupel.ml.v2",
   "decision_threshold": 0.947746,
   "intercept": 0.219411,
   "bands": {

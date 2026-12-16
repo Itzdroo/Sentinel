@@ -91,7 +91,7 @@ async def signup(
     """Optional updates-list signup.
 
     Intentionally open in demo mode: it is an optional email box for
-    visitors who want Sentinel updates, not a gate in front of the demo.
+    visitors who want Cupel updates, not a gate in front of the demo.
     """
     try:
         return await run_in_threadpool(analytics.add_signup, email=payload.email, consent=payload.consent)

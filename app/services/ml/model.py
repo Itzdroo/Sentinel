@@ -80,7 +80,7 @@ class RiskModel:
         if missing:
             raise ValueError(f"risk model is missing features: {', '.join(sorted(missing))}")
         return cls(
-            name=str(payload.get("name", "sentinel-ml-risk")),
+            name=str(payload.get("name", "cupel-ml-risk")),
             version=str(payload.get("version", "0")),
             trained_on=str(payload.get("trained_on", "")),
             trained_at=str(payload.get("trained_at", "")),
