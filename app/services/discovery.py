@@ -34,6 +34,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from app.models.schemas import DecodedTransferEvent
+from app.services.plain_text import count as fmt_count
 
 MAX_DISCOVERY_DEPTH = 4
 MAX_DISCOVERY_WALLETS = 500
@@ -116,17 +117,18 @@ class DiscoveryTrail:
 
         if not self.visited and not self.cold:
             return None
-        parts = [f"Discovery followed the flow through {len(self.visited)} wallet(s)"]
+        parts = [f"Discovery followed the flow through {fmt_count(len(self.visited), 'wallet')}"]
         if ranked is not None:
             parts[0] += f" and ranks {ranked} of them"
         if self.events:
-            parts[0] += f", adding {len(self.events)} transfer(s) to the assessment"
+            parts[0] += f", adding {fmt_count(len(self.events), 'transfer')} to the assessment"
         counts: dict[str, int] = {}
         for _, reason in self.cold:
             counts[reason] = counts.get(reason, 0) + 1
         if counts:
             cold = ", ".join(
-                f"{counts[reason]} {COLD_LABELS.get(reason, reason)}" for reason in sorted(counts)
+                f"{fmt_count(counts[reason], 'wallet')} {COLD_LABELS.get(reason, reason)}"
+                for reason in sorted(counts)
             )
             parts.append(f"the trail goes cold: {cold}")
         return "; ".join(parts) + "."
