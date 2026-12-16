@@ -275,6 +275,16 @@ class MlRiskDriver(BaseModel):
     direction: Literal["raises", "lowers"]
 
 
+class MlFlowShare(BaseModel):
+    """How much of one token's traced flow a wallet carries."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    token: str
+    token_address: str
+    share: float = Field(ge=0.0, le=1.0)
+
+
 class MlWalletRisk(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -284,7 +294,10 @@ class MlWalletRisk(BaseModel):
     band: Literal["low", "medium", "high"]
     hops_from_exit_hop: int | None = Field(default=None, ge=1)
     discovered: bool = False
+    # Largest single-token share of the traced flow, for ordering. It is a share of
+    # that token's flow, not of the case, so it is never shown without its token.
     flow_share: float | None = Field(default=None, ge=0.0, le=1.0)
+    flow_by_token: list["MlFlowShare"] = Field(default_factory=list)
     drivers: list[MlRiskDriver] = Field(default_factory=list)
     evidence_tx_hashes: list[str] = Field(default_factory=list)
     explanation: str
