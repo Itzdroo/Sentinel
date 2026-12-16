@@ -58,6 +58,11 @@ def describe(name: str, scores: np.ndarray, model: RiskModel) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", default=str(DEPLOYED))
+    parser.add_argument(
+        "--write-card",
+        action="store_true",
+        help="rewrite the external-validation table in MODEL_CARD.md from these numbers",
+    )
     args = parser.parse_args()
     model = RiskModel.load(Path(args.model))
     print(f"model {model.version} bands high={model.high_band:.3f} medium={model.medium_band:.3f}")
@@ -92,6 +97,29 @@ def main() -> None:
         report.append(describe(f"external: {source}", score_rows(model, external), model))
 
     print(json.dumps(report, indent=2))
+
+    if args.write_card:
+        from scripts.ml import card_tables
+
+        labels = {
+            "holdout: scam": "Holdout scam wallets",
+            "holdout: ordinary": "Holdout ordinary wallets",
+            "external: etherscan_hack_alerts": 'Etherscan "Hack Alert" tags',
+            "external: ofac_sanctions": "OFAC sanctioned addresses",
+        }
+        rows = [
+            {
+                "label": labels.get(entry["set"], entry["set"]),
+                "n": entry["n"],
+                "mean_score": entry["mean_score"],
+                "share_high_band": entry["share_high_band"],
+                "share_medium_band": entry["share_medium_band"],
+            }
+            for entry in report
+            if entry.get("n")
+        ]
+        path = card_tables.write("external_validation", {"rows": rows})
+        print(f"wrote {path} and the external-validation table in the model card")
 
     scam = score_rows(model, holdout_scam)
     ordinary = score_rows(model, holdout_ordinary)
