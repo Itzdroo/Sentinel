@@ -4,13 +4,16 @@ import re
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
 
-from app.core.chains import CHAIN_REGISTRY
+from app.core.addressing import is_tron_address
+from app.core.chains import CHAIN_REGISTRY, get_chain_config
 
 
 ADDRESS_RE = re.compile(r"^0x[a-fA-F0-9]{40}$")
 TX_HASH_RE = re.compile(r"^0x[a-fA-F0-9]{64}$")
+# TRON transaction ids are the same 32 bytes without the 0x prefix.
+TRON_TX_HASH_RE = re.compile(r"^[a-fA-F0-9]{64}$")
 AnalysisProfile = Literal["defi_audit", "incident_response", "compliance_reporting"]
 
 
@@ -40,7 +43,7 @@ class HeuristicThresholds(BaseModel):
 class AnalyzeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    target: str = Field(min_length=42, max_length=66)
+    target: str = Field(min_length=34, max_length=66)
     from_block: int = Field(ge=0)
     to_block: int | Literal["latest"] = "latest"
     max_depth: int = Field(default=1, ge=0, le=4)
@@ -56,9 +59,26 @@ class AnalyzeRequest(BaseModel):
     @field_validator("target")
     @classmethod
     def validate_target(cls, value: str) -> str:
-        if ADDRESS_RE.match(value) or TX_HASH_RE.match(value):
-            return value
-        raise ValueError("target must be a 20-byte Ethereum address or 32-byte transaction hash")
+        candidate = value.strip()
+        if ADDRESS_RE.match(candidate) or TX_HASH_RE.match(candidate) or TRON_TX_HASH_RE.match(candidate):
+            return candidate
+        if is_tron_address(candidate):
+            return candidate
+        raise ValueError(
+            "target must be a 20-byte EVM address, a TRON address (T...), or a 32-byte transaction hash"
+        )
+
+    @model_validator(mode="after")
+    def validate_target_for_chain(self) -> "AnalyzeRequest":
+        family = get_chain_config(self.chain).family
+        if family == "tron":
+            if not (is_tron_address(self.target) or TRON_TX_HASH_RE.match(self.target)):
+                raise ValueError("target must be a TRON address (T...) or a 32-byte TRON transaction hash")
+        elif not (ADDRESS_RE.match(self.target) or TX_HASH_RE.match(self.target)):
+            raise ValueError(
+                f"target must be a 20-byte address or 32-byte transaction hash on {self.chain}"
+            )
+        return self
 
     @field_validator("chain")
     @classmethod
@@ -85,7 +105,11 @@ class AnalyzeRequest(BaseModel):
     @computed_field
     @property
     def target_type(self) -> Literal["address", "transaction"]:
-        return "transaction" if TX_HASH_RE.match(self.target) else "address"
+        return (
+            "transaction"
+            if TX_HASH_RE.match(self.target) or TRON_TX_HASH_RE.match(self.target)
+            else "address"
+        )
 
 
 class TokenMetadata(BaseModel):
@@ -100,8 +124,8 @@ class DecodedTransferEvent(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     contract_address: str
-    event_type: Literal["erc20_transfer", "erc721_transfer"]
-    asset_standard: Literal["ERC20", "ERC721"]
+    event_type: Literal["erc20_transfer", "erc721_transfer", "trc20_transfer"]
+    asset_standard: Literal["ERC20", "ERC721", "TRC20"]
     from_address: str
     to_address: str
     value_raw: int = Field(ge=0)
@@ -293,6 +317,7 @@ class MlRiskAssessment(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    chain: str = "ethereum"
     model_name: str
     model_version: str
     trained_on: str
@@ -401,15 +426,8 @@ class WatchlistCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     chain: str = "ethereum"
-    address: str = Field(min_length=42, max_length=42)
+    address: str = Field(min_length=34, max_length=66)
     label: str | None = Field(default=None, max_length=200)
-
-    @field_validator("address")
-    @classmethod
-    def validate_address(cls, value: str) -> str:
-        if not ADDRESS_RE.match(value):
-            raise ValueError("address must be a 20-byte hex address")
-        return value
 
     @field_validator("chain")
     @classmethod
@@ -418,6 +436,15 @@ class WatchlistCreateRequest(BaseModel):
         if key not in CHAIN_REGISTRY:
             raise ValueError(f"chain must be one of: {', '.join(sorted(CHAIN_REGISTRY))}")
         return key
+
+    @model_validator(mode="after")
+    def validate_address_for_chain(self) -> "WatchlistCreateRequest":
+        if get_chain_config(self.chain).family == "tron":
+            if not is_tron_address(self.address):
+                raise ValueError("address must be a TRON address (T...)")
+        elif not ADDRESS_RE.match(self.address):
+            raise ValueError("address must be a 20-byte hex address")
+        return self
 
 
 class WatchlistEntry(BaseModel):
