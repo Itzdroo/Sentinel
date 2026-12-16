@@ -352,6 +352,29 @@ function formatShare(value) {
   return `${percent.toFixed(percent >= 10 ? 1 : 2)}%`;
 }
 
+// The token the share was measured in, when the assessment carries it. Discovery
+// takes a wallet's share as the largest of its per-token shares, so naming the
+// token is what stops three rows reading "100%" for three different tokens.
+function shareToken(row) {
+  const raw = row.flow_token;
+  const value = raw && typeof raw === "object" ? raw.symbol || raw.token_symbol || "" : raw;
+  return String(value || "").trim().slice(0, 12);
+}
+
+function shareLabel(row) {
+  const share = formatShare(row.flow_share);
+  const token = shareToken(row);
+  return token ? `${share} of ${token} flow` : `${share} of the flow it received`;
+}
+
+function shareTitle(row) {
+  const token = shareToken(row);
+  if (token) {
+    return `Share of the traced ${token} flow that reached this wallet, as discovery split it.`;
+  }
+  return "Share of the flow that reached this wallet, measured inside one token contract: the largest of its per-token shares. Two wallets can each read 100% when they carry different tokens.";
+}
+
 function renderRankRow(row, traced) {
   const item = document.createElement("li");
   const found = Boolean(row.discovered) && !(traced && traced.has(String(row.address).toLowerCase()));
@@ -391,9 +414,8 @@ function renderRankRow(row, traced) {
   if (found && row.flow_share !== null && row.flow_share !== undefined) {
     const share = document.createElement("span");
     share.className = "rank-share";
-    share.textContent = `${formatShare(row.flow_share)} of the flow it received`;
-    share.title =
-      "Share of the flow that reached this wallet, measured inside one token contract: the largest of its per-token shares. Two wallets can each read 100% when they carry different tokens.";
+    share.textContent = shareLabel(row);
+    share.title = shareTitle(row);
     body.append(share);
   }
   body.append(drivers);
@@ -1398,7 +1420,7 @@ function buildReportHtml(payload) {
             .join(" &middot; ");
           const found = Boolean(row.discovered) && !traced.has(String(row.address).toLowerCase());
           const share = found && row.flow_share !== null && row.flow_share !== undefined
-            ? ` &middot; ${formatShare(row.flow_share)} of the flow it received`
+            ? ` &middot; ${escapeHtml(shareLabel(row))}`
             : "";
           const source = found ? `found by discovery${share}` : "traced";
           return `<tr class="${found ? "found" : "traced"}">
@@ -1677,4 +1699,4 @@ function debounce(callback, delay) {
     window.clearTimeout(timeoutId);
     timeoutId = window.setTimeout(() => callback(...args), delay);
   };
-    }
+}
