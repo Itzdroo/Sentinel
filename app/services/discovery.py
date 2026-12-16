@@ -93,7 +93,7 @@ class DiscoveryTrail:
             return None
         parts = [f"Discovery followed the flow through {len(self.visited)} wallet(s)"]
         if self.events:
-            parts.append(f"and added {len(self.events)} transfer(s) to the assessment")
+            parts[0] += f" and added {len(self.events)} transfer(s) to the assessment"
         counts: dict[str, int] = {}
         for _, reason in self.cold:
             counts[reason] = counts.get(reason, 0) + 1
@@ -175,14 +175,27 @@ class ExpansionDiscovery:
 
     @staticmethod
     def _split(events: list[DecodedTransferEvent], address: str, share: float) -> dict[str, float]:
-        """Split ``share`` across a wallet's outgoing transfers, per token contract."""
+        """Split ``share`` across a wallet's outgoing transfers, per token contract.
+
+        Two properties have to hold at once. Unit safety: amounts are only ever
+        compared inside one token contract, so USDT is never added to SHIB.
+        Conservation: a child can never carry more of the traced flow than its
+        parent did, and within a single token the children's shares sum to at most
+        the parent's share of that token.
+
+        A wallet that moves two different tokens to the same child therefore takes
+        the larger of its two per-token shares rather than their sum. The share
+        measures how much of one traced flow a wallet carries, and a flow cannot
+        arrive twice.
+        """
 
         totals: dict[str, float] = {}
         for event in events:
             if event.from_address.lower() == address:
                 key = event.contract_address.lower()
                 totals[key] = totals.get(key, 0.0) + event.amount
-        split: dict[str, float] = {}
+
+        best: dict[str, float] = {}
         for event in events:
             if event.from_address.lower() != address:
                 continue
@@ -190,5 +203,7 @@ class ExpansionDiscovery:
             if total <= 0:
                 continue
             child = event.to_address.lower()
-            split[child] = split.get(child, 0.0) + share * event.amount / total
-        return split
+            candidate = share * event.amount / total
+            if candidate > best.get(child, 0.0):
+                best[child] = candidate
+        return {child: min(value, share) for child, value in best.items()}
