@@ -808,6 +808,33 @@ html[data-theme="editorial"] .discovery {
   color: var(--ink);
 }
 
+.discovered {
+  display: grid;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.discovered-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.discovered .eyebrow {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: var(--label-spacing);
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.discovered-count {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--ink);
+}
+
 /* --------------------------------------------------------------- updates */
 
 .updates-card {
