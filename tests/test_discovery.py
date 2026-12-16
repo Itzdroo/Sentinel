@@ -267,8 +267,8 @@ def test_the_cold_trail_note_reads_as_one_sentence() -> None:
     note = trail.note(ranked=1)
     assert note is not None
     assert note.startswith(
-        "Discovery followed the flow through 1 wallet(s) and ranks 1 of them, "
-        "adding 1 transfer(s) to the assessment"
+        "Discovery followed the flow through 1 wallet and ranks 1 of them, "
+        "adding 1 transfer to the assessment"
     )
     assert "; the trail goes cold: " in note
     assert not note.endswith(";;")
