@@ -144,3 +144,41 @@ python scripts/ml/dataset.py --stage positives
 python scripts/ml/dataset.py --stage negatives
 python scripts/ml/train.py                         # writes the artifact, manifest and this card
 ```
+
+## Widening the scoring view: what it buys, measured
+
+Production clamps every analysis to `MAX_BLOCK_RANGE` blocks (5 by default), so the model has been
+scoring a five-block slice of each wallet a case traces. The shipped artifact scored at several slice
+widths, on identical wallets and an identical holdout (147 wallets, 69 scam), only the width changing:
+
+| Scoring view | ROC AUC | PR AUC | scam in high band | ordinary in high band |
+| --- | --- | --- | --- | --- |
+| 5 blocks (deployed default) | 0.5543 | 0.5755 | 42.0% | 17.9% |
+| 20 blocks | 0.6661 | 0.6784 | 36.2% | 12.8% |
+| 100 blocks | 0.7755 | 0.7760 | 36.2% | 3.8% |
+| 30,000 blocks | 0.9014 | 0.8399 | 39.1% | 3.8% |
+| widened history (2 pages) | 0.9469 | 0.9217 | 44.9% | 1.3% |
+
+At the deployed cap the ranking is barely better than chance, the high band fires on 17.9% of ordinary
+wallets, and more than half of scam wallets never reach it. At the widened view the same artifact ranks
+at 0.947 and the high band fires on 1.3% of ordinary wallets. The recovery is monotone in the width,
+which is why this is a serving change rather than a model change: the artifact was never the problem,
+the slice it was shown was.
+
+**How the window was constructed.** There are no Cupel cases with labelled outcomes, so the window here
+is synthetic: the busiest contiguous slice of a wallet's own history at the chosen width. That is the
+most favourable slice a real case could show, so the five-block figure is an upper bound on deployed
+performance rather than an estimate of it. A real trace's `from_block` is chosen by the user, usually
+the incident window, and has no reason to land on a wallet's busiest moment.
+
+**Limits on the numbers.** Fetches cap at two pages, so the 30,000-block row holds a median of 19
+transfers; a real 30,000-block trace sees more events and its features would not be identical, so that
+row is directional. The widened column means "the wallet's whole fetched history", not its whole life,
+for the same reason. All rows were scored with the shipped v0.2.0 artifact; the retrained artifacts and
+their own comparison live on the research branches.
+
+**What it costs.** Widening runs only for wallets that can appear in the ranking, up to `ML_HISTORY_PAGES`
+pages each (default 2), and everything fetched is cached for 24 hours, so a second trace of the same case
+costs nothing. On Ethereum the fetch is Blockscout, which needs no key but is rate-limited, which is why
+the depth is a setting. Setting `ML_HISTORY_PAGES=0` turns widening off and returns the model to
+case-window scoring, which the table above says is close to chance.
