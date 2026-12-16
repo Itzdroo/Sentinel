@@ -267,3 +267,98 @@ def test_the_cold_trail_note_reads_as_one_sentence() -> None:
     assert note.startswith("Discovery followed the flow through 1 wallet(s) and added 1 transfer(s)")
     assert "; the trail goes cold: " in note
     assert not note.endswith(";;")
+
+
+def test_each_share_carries_its_token() -> None:
+    """A bare percentage is not defensible: the unit has to travel with the number."""
+
+    case = [event(VICTIM, HOP, 100.0, 1)]
+    provider = StubProvider(
+        {
+            HOP: [
+                event_on(TOKEN, HOP, LEAF, 60.0, 2),
+                event_on(TOKEN, HOP, FAR, 40.0, 3, log_index=1),
+                event_on(OTHER_TOKEN, HOP, LEAF, 50.0, 4),
+                event_on(OTHER_TOKEN, HOP, FAR, 50.0, 5, log_index=1),
+            ]
+        }
+    )
+    trail = ExpansionDiscovery(provider, DiscoveryBudget(depth=2, wallets=10, min_share=0.0)).expand(
+        case, VICTIM
+    )
+
+    # Per token the two children split the hop's share, and each child's headline
+    # number is the larger of its two, not their sum.
+    assert trail.flow_by_token[LEAF][TOKEN] == pytest.approx(0.6)
+    assert trail.flow_by_token[LEAF][OTHER_TOKEN] == pytest.approx(0.5)
+    assert trail.flow_by_token[FAR][TOKEN] == pytest.approx(0.4)
+    assert trail.flow_by_token[FAR][OTHER_TOKEN] == pytest.approx(0.5)
+    assert trail.flow_share[LEAF] == pytest.approx(0.6)
+    assert trail.flow_share[FAR] == pytest.approx(0.5)
+    assert trail.token_symbols[TOKEN] == "USDT"
+
+
+def test_the_api_carries_the_token_next_to_the_share() -> None:
+    from app.services.graph_builder import GraphConstructionFactory
+    from app.services.ml.engine import MlRiskEngine
+
+    case = [event(VICTIM, HOP, 100.0, 1)]
+    graph = GraphConstructionFactory().build(case, max_depth=1)
+    provider = StubProvider(
+        {
+            HOP: [
+                event_on(TOKEN, HOP, LEAF, 60.0, 2),
+                event_on(OTHER_TOKEN, HOP, LEAF, 50.0, 3),
+            ]
+        }
+    )
+    discovery = ExpansionDiscovery(provider, DiscoveryBudget(depth=2, wallets=10, min_share=0.0))
+    assessment = MlRiskEngine().assess(
+        graph, case, [], target=VICTIM, profile="defi_audit", discovery=discovery
+    )
+    rows = {row.address: row for row in assessment.ranking}
+    leaf = rows[LEAF.lower()]
+    assert leaf.discovered is True
+    assert leaf.flow_share == pytest.approx(1.0)
+    # The hop moved two tokens and LEAF received all of each, so the row carries two
+    # entries, both at 1.0, each naming its own contract: "100% of this token", not
+    # "100% of the case".
+    assert {entry.token_address for entry in leaf.flow_by_token} == {TOKEN, OTHER_TOKEN}
+    assert [entry.share for entry in leaf.flow_by_token] == [1.0, 1.0]
+    assert {entry.token for entry in leaf.flow_by_token} == {"USDT"}
+    # Every share is bounded by 1.0, so the response model cannot reject it.
+    assert all(0.0 <= entry.share <= 1.0 for entry in leaf.flow_by_token)
+
+
+def test_the_headline_share_names_its_token() -> None:
+    from app.services.graph_builder import GraphConstructionFactory
+    from app.services.ml.engine import MlRiskEngine
+
+    case = [event(VICTIM, HOP, 100.0, 1)]
+    graph = GraphConstructionFactory().build(case, max_depth=1)
+    provider = StubProvider(
+        {
+            HOP: [
+                event_on(TOKEN, HOP, LEAF, 60.0, 2),
+                event_on(TOKEN, HOP, FAR, 40.0, 3, log_index=1),
+                event_on(OTHER_TOKEN, HOP, LEAF, 50.0, 4),
+                event_on(OTHER_TOKEN, HOP, FAR, 50.0, 5, log_index=1),
+            ]
+        }
+    )
+    trail = ExpansionDiscovery(provider, DiscoveryBudget(depth=2, wallets=10, min_share=0.0)).expand(
+        case, VICTIM
+    )
+    assert trail.flow_token[LEAF] == "USDT"
+    assert trail.flow_share[LEAF] == pytest.approx(0.6)
+
+    discovery = ExpansionDiscovery(provider, DiscoveryBudget(depth=2, wallets=10, min_share=0.0))
+    assessment = MlRiskEngine().assess(
+        graph, case, [], target=VICTIM, profile="defi_audit", discovery=discovery
+    )
+    rows = {row.address: row for row in assessment.ranking}
+    assert rows[LEAF.lower()].flow_token == "USDT"
+    # The headline share and its token describe the same measurement.
+    assert rows[LEAF.lower()].flow_token == max(
+        rows[LEAF.lower()].flow_by_token, key=lambda entry: entry.share
+    ).token
