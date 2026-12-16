@@ -54,6 +54,7 @@ class MlRiskEngine:
         target: str,
         profile: str = "incident_response",
         history_provider=None,
+        discovery=None,
         exchange_addresses: frozenset[str] = frozenset(),
         protocol_addresses: frozenset[str] = frozenset(),
         narrow_block_window: int = 2,
@@ -78,6 +79,14 @@ class MlRiskEngine:
             # The root is the victim in incident response: reported as the case
             # target, never scored as a suspect. Audit profiles review it.
             excluded.add(target.lower())
+        if discovery is not None:
+            # Discovery adds wallets to the ranking; it never rewrites the trace the
+            # investigator ran, so the case's own evidence stays exactly as traced.
+            found = discovery.expand(events, target)
+            if found:
+                events = events + found
+                graph = _with_discovered_edges(graph, found)
+                profiles = build_profiles(events, narrow_block_window=narrow_block_window)
         if history_provider is not None:
             # Widen only the wallets that can appear in the ranking: each page of
             # history is an API call, and a counterparty nobody will ever read is
@@ -153,6 +162,35 @@ class MlRiskEngine:
             wallets_scored=len(profiles),
             note=_note(exit_hop, len(ranking), self.model, len(findings)),
         )
+
+
+def _with_discovered_edges(graph: nx.DiGraph, events: list[DecodedTransferEvent]) -> nx.DiGraph:
+    """A copy of the case graph with the discovered transfers added.
+
+    Hop distance is resolved on this copy, so a discovered wallet is ranked at the
+    depth discovery actually reached it from.
+    """
+
+    merged = graph.copy()
+    for event in events:
+        merged.add_edge(
+            event.from_address,
+            event.to_address,
+            weight=event.amount,
+            token=event.token_symbol,
+            asset_standard=event.asset_standard,
+            event_type=event.event_type,
+            token_id=event.token_id,
+            timestamp=event.block_timestamp,
+            tx_hash=event.tx_hash,
+            tx_hashes=[event.tx_hash],
+            transfer_count=1,
+            transfers=[event.model_dump()],
+        )
+        for node in (event.from_address, event.to_address):
+            if node not in merged:
+                merged.add_node(node, label=node, total_in=0.0, total_out=0.0)
+    return merged
 
 
 def _lowercase_nodes(graph: nx.DiGraph) -> dict[str, str]:
