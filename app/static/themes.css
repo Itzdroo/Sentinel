@@ -1,0 +1,41 @@
+/* Sentinel theme.
+ *
+ * One token block, "editorial": near-black page, hairline rules instead of
+ * cards, one rust accent used once, type-led hierarchy. styles.css and
+ * panels.css read every colour, radius and elevation from these tokens.
+ */
+
+html[data-theme="editorial"] {
+  color-scheme: dark;
+  --bg: #080808;
+  --card: linear-gradient(180deg, #171718 0%, #101011 100%);
+  --card-flat: #101011;
+  --card-raised: #191919;
+  --ink: #f4f2ee;
+  --muted: #857f76;
+  --line: #232320;
+  --line-strong: #3d3a33;
+  --accent: #c9724a;
+  --accent-ink: #0a0a0a;
+  --radius-lg: 12px;
+  --radius: 10px;
+  --radius-sm: 6px;
+  --shadow: none;
+  --gap: 34px;
+  --font-body: "Inter", "Helvetica Neue", system-ui, sans-serif;
+  --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --label-spacing: 0.22em;
+
+  /* Graph ink: one monochrome ramp for role, the rust accent for the exit
+     hop and nothing else. Read by panels.css only. */
+  --node-root: #f4f2ee;
+  --node-exit: #c9724a;
+  --node-finding: #d6d0c6;
+  --node-venue: #9a9388;
+  --node-plain: #6f6a61;
+  --edge: #6b665e;
+  --edge-hot: #ada69a;
+  --edge-arrow: #8a8378;
+  --label: #d2cec6;
+}

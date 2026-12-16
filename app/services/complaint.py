@@ -50,6 +50,11 @@ class ExchangeRegistry:
     def name_for(self, chain: str, address: str) -> str | None:
         return self._names.get((chain.lower(), address.lower()))
 
+    def addresses(self, chain: str) -> frozenset[str]:
+        """Every known exchange wallet on a chain, lowercased."""
+        chain_key = chain.lower()
+        return frozenset(address for (entry_chain, address) in self._names if entry_chain == chain_key)
+
 
 def _node_is_exchange(role: str | None, tags: list[str]) -> bool:
     tagset = {role or ""} | set(tags)

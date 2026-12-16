@@ -1,0 +1,5 @@
+# Only needed for the model-comparison experiment in scripts/ml/compare_models.py.
+# The shipped model is plain JSON weights and the app has no ML dependency.
+numpy>=1.24
+scikit-learn>=1.3
+lightgbm>=4.0
