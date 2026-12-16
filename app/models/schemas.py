@@ -325,6 +325,9 @@ class MlRiskAssessment(BaseModel):
     # separately, so the two always add up and neither hides the other.
     wallets_scored: int = Field(default=0, ge=0)
     discovered_wallets: int = Field(default=0, ge=0)
+    # Three or four sentences a non-specialist can read, composed from the facts above
+    # rather than written: every clause restates a number already in this assessment.
+    plain_summary: str | None = None
     # Discovered wallets are about flow, not risk, so they are not sorted as if they
     # were candidates for the same list: the traced ranking stays risk-ordered and
     # this one is ordered by share of the traced flow.
