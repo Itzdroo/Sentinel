@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from app.models.schemas import DecodedTransferEvent
 
 
-FEATURE_SCHEMA_VERSION = "cupel.ml.v2"
+FEATURE_SCHEMA_VERSION = "cupel.ml.v3"
 MAX_RATIO = 10.0
 
 # Ordered (name, plain-language label). The order is part of the model-file
@@ -41,6 +41,9 @@ FEATURE_SPECS: tuple[tuple[str, str], ...] = (
     ("top_recipient_share", "share of value sent to one recipient"),
     ("roundtrip_ratio", "share of counterparties that sent and received"),
     ("sender_only_share", "share of counterparties that only sent"),
+    ("window_share", "share of the wallet's lifetime transfers in this window"),
+    ("account_age_days", "account age in days"),
+    ("activity_rate", "transfers per day of age"),
 )
 
 FEATURE_NAMES: tuple[str, ...] = tuple(name for name, _ in FEATURE_SPECS)
@@ -61,10 +64,15 @@ class WalletProfile:
     tx_hashes: list[str] = field(default_factory=list)
 
 
+SECONDS_PER_BLOCK = 12.0
+
+
 def build_profiles(
     events: list[DecodedTransferEvent],
     *,
     narrow_block_window: int = 2,
+    lifetime_transfers: dict[str, int] | None = None,
+    account_age_days: dict[str, float] | None = None,
 ) -> dict[str, WalletProfile]:
     """Build a profile per wallet that appears in the traced events."""
 
@@ -138,6 +146,14 @@ def build_profiles(
             "top_recipient_share": _top_share(sent_to[address], total_out[address]),
             "roundtrip_ratio": round(both_ways / unique_peers, 6) if unique_peers else 0.0,
             "sender_only_share": round(sender_only / unique_peers, 6) if unique_peers else 0.0,
+            "window_share": _window_share(event_count[address], (lifetime_transfers or {}).get(address)),
+            "account_age_days": round(
+                (account_age_days or {}).get(address, _age_days(blocks[address])), 6
+            ),
+            "activity_rate": _activity_rate(
+                (lifetime_transfers or {}).get(address),
+                (account_age_days or {}).get(address, _age_days(blocks[address])),
+            ),
         }
         profiles[address] = WalletProfile(
             address=address,
@@ -204,3 +220,28 @@ def _max_same_block_ratio(
         if largest:
             ratios.append(min(incoming, outgoing) / largest)
     return round(max(ratios, default=0.0), 6)
+
+def _window_share(observed: int, lifetime: int | None) -> float:
+    """What share of a wallet's whole life this window sees.
+
+    This is the feature that stops "busy means safe": a payment processor with
+    400,000 lifetime transfers and 400 in the window scores 0.001, while an
+    ordinary wallet with 40 transfers and 40 in the window scores 1.0. Absolute
+    counts cannot tell those apart; the ratio can.
+    """
+
+    if not lifetime or lifetime <= 0:
+        return 0.0
+    return round(min(1.0, observed / lifetime), 6)
+
+
+def _age_days(blocks: list[int]) -> float:
+    if not blocks:
+        return 0.0
+    return max(0.0, (max(blocks) - min(blocks)) * SECONDS_PER_BLOCK / 86_400.0)
+
+
+def _activity_rate(lifetime: int | None, age_days: float) -> float:
+    if not lifetime or age_days <= 0:
+        return 0.0
+    return round(min(lifetime / age_days, 1000.0), 6)
