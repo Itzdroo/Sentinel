@@ -283,6 +283,8 @@ class MlWalletRisk(BaseModel):
     score: float = Field(ge=0.0, le=1.0)
     band: Literal["low", "medium", "high"]
     hops_from_exit_hop: int | None = Field(default=None, ge=1)
+    discovered: bool = False
+    flow_share: float | None = Field(default=None, ge=0.0, le=1.0)
     drivers: list[MlRiskDriver] = Field(default_factory=list)
     evidence_tx_hashes: list[str] = Field(default_factory=list)
     explanation: str
@@ -301,6 +303,8 @@ class MlRiskAssessment(BaseModel):
     exit_hop: ExitHop | None = None
     ranking: list[MlWalletRisk] = Field(default_factory=list)
     wallets_scored: int = Field(default=0, ge=0)
+    discovered_wallets: int = Field(default=0, ge=0)
+    discovery_note: str | None = None
     note: str
 
 
