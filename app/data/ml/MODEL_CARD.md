@@ -98,6 +98,46 @@ what transfer looks like: the lists overlap but are not the same thing, and Ethe
 whether a hack-tagged address is the attacker, an intermediary or a loss address. A model that scored
 them as high as its training positives would be suspicious, not impressive.
 
+## Adversarial synthetic training: tried, measured, and it did not help
+
+The real labels can only show the shapes that happened to occur in them, and the model has no benign
+example of a payment processor or a bridge at all. `scripts/ml/synthetic.py` generates simulated
+wallet graphs for ten documented behaviours, each named against the source that describes it:
+
+| Simulated behaviour | Label | Source |
+| --- | --- | --- |
+| Chain peeling | illicit | Elliptic Typologies Report 2024, 6.1 |
+| Mixer pass-through | illicit | Elliptic Typologies Report 2024, 2 |
+| Collection wallet | illicit | Elliptic Typologies Report 2025 (pig butchering flows) |
+| Airdrop fan-out | illicit | Elliptic Typologies Report 2025 (automated layering) |
+| Dispersal dust | illicit | Elliptic Typologies Report 2024, 3.1 |
+| Round-trip funding | illicit | Elliptic Typologies Report 2024, 1.3 |
+| Payment processor, bridge, exchange hot wallet, retail trader | benign lookalike | the false-positive cases the real data has none of |
+
+Counts, ratios and depths are drawn from the quantiles of the real labelled rows, not chosen by hand.
+
+**The result, on the real holdout, is negative.** Synthetic rows go into the training half only; the
+holdout is real data and never touched:
+
+| Training set | ROC AUC | PR AUC | Precision at 25 | Recall at 1% FPR |
+| --- | --- | --- | --- | --- |
+| Real only (shipped) | 0.872 | 0.905 | 0.920 | 0.432 |
+| Real + all 400 simulated | 0.784 | 0.784 | 0.800 | 0.136 |
+| Real + 160 benign lookalikes | 0.769 | 0.778 | 0.760 | 0.091 |
+| Real + 240 simulated illicit | 0.871 | 0.889 | 0.880 | 0.386 |
+
+Adding simulated data made the model worse on real wallets, and the benign lookalikes did most of the
+damage. The likely reason is that the simulated benign wallets are far busier than real ordinary
+wallets (a payment processor or an exchange hot wallet in the generator runs to hundreds of
+transfers), so the model learns "very high activity means safe" and then mis-ranks the ordinary
+wallets that actually appear in a case.
+
+**So the shipped model is still trained on real data only**, and this section exists so the next
+person does not repeat the experiment blind. What would make it worth retrying: generate shapes, then
+first check that a model trained on simulated data alone *cannot* separate the real holdout. If it
+can, the simulation is leaking real structure; if it cannot, the shapes are too far from real wallets
+to teach anything. Only a generator that passes that test is worth adding to training.
+
 ## Why a logistic model ships when the trees score higher
 
 `scripts/ml/compare_models.py` fits the same rows with the same split and reports the alternatives.
