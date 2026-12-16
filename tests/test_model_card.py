@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -73,3 +74,34 @@ def test_sample_sizes_match_the_artifact() -> None:
     # The pre-rebuild sample sizes must not reappear.
     assert "295 wallets" not in card
     assert "89 of them held out" not in card
+
+
+def _card_tables():
+    sys.path.insert(0, str(ROOT))
+    from scripts.ml import card_tables
+
+    return card_tables
+
+
+def test_every_measured_section_is_marked_generated() -> None:
+    """A table that came out of a script must be marked, not hand-edited."""
+
+    tables = _card_tables()
+    card = _card()
+    for name in tables.RENDERERS:
+        start, end = tables.markers(name)
+        assert start in card, f"{name}: missing opening marker"
+        assert end in card, f"{name}: missing closing marker"
+
+
+def test_every_measured_section_has_its_data() -> None:
+    tables = _card_tables()
+    missing = [name for name in tables.RENDERERS if tables.load(name) is None]
+    assert missing == [], f"no data under models/card for {missing}"
+
+
+def test_marked_sections_match_their_data() -> None:
+    """The card is rendered from the JSON, so the two cannot disagree."""
+
+    tables = _card_tables()
+    assert tables.check(_card()) == []
