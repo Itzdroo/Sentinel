@@ -147,7 +147,7 @@ def list_chains() -> dict[str, object]:
 
 @router.get("/analyze", response_model=SankeyPayload)
 async def analyze_get(
-    target: str = Query(..., min_length=42, max_length=66),
+    target: str = Query(..., min_length=34, max_length=66),
     from_block: int = Query(..., ge=0),
     to_block: str = Query("latest"),
     max_depth: int = Query(1, ge=0, le=4),
