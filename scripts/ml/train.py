@@ -75,12 +75,13 @@ def cross_validated_auc(Z: np.ndarray, y: np.ndarray, columns: list[int], l2: fl
     return float(np.nanmean(scores)) if scores else float("nan")
 
 
-def select_features(Z: np.ndarray, y: np.ndarray) -> tuple[list[int], dict]:
+def select_features(Z: np.ndarray, y: np.ndarray, pool: list[int] | None = None) -> tuple[list[int], dict]:
     chosen: list[int] = []
     trace: dict[str, float] = {}
     best = -1.0
+    allowed = list(range(Z.shape[1])) if pool is None else pool
     while len(chosen) < MAX_FEATURES:
-        candidates = [(cross_validated_auc(Z, y, chosen + [index], 1.0), index) for index in range(Z.shape[1]) if index not in chosen]
+        candidates = [(cross_validated_auc(Z, y, chosen + [index], 1.0), index) for index in allowed if index not in chosen]
         if not candidates:
             break
         score, index = max(candidates, key=lambda pair: pair[0])
@@ -151,19 +152,37 @@ def main() -> None:
         action="store_true",
         help="sample negatives so their transfer-count spread matches the positives",
     )
+    parser.add_argument(
+        "--drop-censored",
+        action="store_true",
+        help="drop wallets whose history ran past the page cap (the pre-v3 behaviour)",
+    )
+    parser.add_argument(
+        "--allow-features",
+        default="",
+        help="comma-separated feature names to restrict the selection pool to (ablation control)",
+    )
+    parser.add_argument(
+        "--synthetic",
+        default="",
+        help="JSONL of simulated rows to add to the training half only (never the holdout)",
+    )
     args = parser.parse_args()
 
     positives = load_rows([BUILD_DIR / "positives.jsonl"])
     negatives = load_rows(
         [BUILD_DIR / "negatives.jsonl", BUILD_DIR / "negatives-holders.jsonl"]
     )
-    # A wallet whose history ran past the page cap is censored: what it looks
-    # like is the fetch depth, not the wallet. Both classes are held to the
-    # same rule, so neither class is "the one that got cut off".
+    # A wallet whose history ran past the page cap used to be dropped, because
+    # what it looked like was the fetch depth rather than the wallet. The window
+    # features (window_share, activity_rate) measure that directly, so a capped
+    # wallet is no longer ambiguous and can stay. --drop-censored keeps the old
+    # behaviour for comparison.
     before = (len(positives), len(negatives))
-    positives = [row for row in positives if not row.get("censored")]
-    negatives = [row for row in negatives if not row.get("censored")]
-    print(f"uncensored: {len(positives)}/{before[0]} positives, {len(negatives)}/{before[1]} negatives")
+    if args.drop_censored:
+        positives = [row for row in positives if not row.get("censored")]
+        negatives = [row for row in negatives if not row.get("censored")]
+    print(f"rows: {len(positives)}/{before[0]} positives, {len(negatives)}/{before[1]} negatives (censored dropped: {args.drop_censored})")
     describe_activity(positives, "positives")
     describe_activity(negatives, "negatives (raw)")
     if args.match_activity:
@@ -175,11 +194,35 @@ def main() -> None:
     rows.sort(key=lambda row: row["address"])
     X, y = matrix(rows)
     train_idx, test_idx = M.stratified_split(y, HOLDOUT_FRACTION, HOLDOUT_SEED)
+    synthetic_rows: list[dict] = []
+    if args.synthetic:
+        synthetic_rows = [
+            row for row in load_rows([Path(args.synthetic)]) if row.get("synthetic") and not row.get("censored")
+        ]
+        print(f"synthetic: {len(synthetic_rows)} simulated rows, training half only")
+        X_syn, y_syn = matrix(synthetic_rows)
+        X = np.vstack([X, X_syn])
+        y = np.concatenate([y, y_syn])
+        train_idx = np.concatenate([train_idx, np.arange(len(rows), len(rows) + len(synthetic_rows))])
+    synthetic_note = ""
+    if synthetic_rows:
+        typologies = sorted({row.get("typology", "") for row in synthetic_rows})
+        synthetic_note = (
+            f" The training half also includes {len(synthetic_rows)} simulated wallets built from documented "
+            f"typologies ({', '.join(typologies)}): chain peeling, mixers, collection wallets, airdrop fan-out, "
+            "dispersal dust, round-trip funding, plus benign lookalikes (payment processor, bridge, exchange hot "
+            "wallet, retail trader). Simulations teach shape; they are not evidence, and the holdout is real data only."
+        )
     Z_train, means, scales = M.standardise(X[train_idx])
     Z_test = (X[test_idx] - means) / scales
     y_train, y_test = y[train_idx], y[test_idx]
 
-    chosen, trace = select_features(Z_train, y_train)
+    pool = None
+    if args.allow_features:
+        wanted = {name.strip() for name in args.allow_features.split(",") if name.strip()}
+        pool = [index for index, name in enumerate(FEATURE_NAMES) if name in wanted]
+        print(f"feature pool: {len(pool)} of {len(FEATURE_NAMES)} - {sorted(wanted)}")
+    chosen, trace = select_features(Z_train, y_train, pool)
     cv_by_l2 = {l2: cross_validated_auc(Z_train, y_train, chosen, l2) for l2 in L2_GRID}
     l2 = max(cv_by_l2, key=lambda key: cv_by_l2[key])
     weights, intercept = M.fit_logistic(Z_train[:, chosen], y_train, l2=l2)
@@ -212,8 +255,8 @@ def main() -> None:
         "bands": {"high": round(high_band, 6), "medium": round(medium_band, 6)},
         "trained_on": (
             f"{positives} wallets from the ScamSniffer public scam/phishing address blacklist against "
-            f"{len(rows) - positives} ordinary externally owned wallets sampled from Ethereum blocks inside "
-            "those scam wallets' own active periods, with public transfer histories read from the Blockscout API."
+            f"{len(rows) - positives} ordinary externally owned wallets sampled from token holder lists, with "
+            "public transfer histories read from the Blockscout API." + synthetic_note
         ),
         "caveat": (
             "Score is a probability fitted on a sampled 1:1 scam-versus-ordinary class balance, not on real "
@@ -243,6 +286,7 @@ def main() -> None:
             "train_roc_auc": in_sample["roc_auc"],
             "cv_roc_auc": round(float(cv_by_l2[l2]), 4),
             "l2": l2,
+            "synthetic_rows": len(synthetic_rows),
         },
         "dataset": {
             "hash": dataset_hash,

@@ -3,22 +3,42 @@
     {
       "version": "0.2.0",
       "file": "risk_model-0.2.0.json",
-      "trained_at": "2026-12-15",
-      "feature_schema_version": "cupel.ml.v2",
-      "dataset_hash": "09d8f3a90edbb9a7",
-      "holdout_roc_auc": 0.8716,
-      "holdout_pr_auc": 0.9045,
+      "trained_at": "2026-12-16",
+      "feature_schema_version": "cupel.ml.v3",
+      "dataset_hash": "adc0c46093b1b72a",
+      "holdout_roc_auc": 0.977,
+      "holdout_pr_auc": 0.9798,
       "features": [
         "value_retention",
         "burst_ratio",
-        "same_block_ratio",
         "counterparty_breadth",
         "token_breadth",
-        "activity_volume"
+        "same_block_ratio",
+        "activity_volume",
+        "sender_only_share",
+        "max_fanout"
+      ]
+    },
+    {
+      "version": "0.3.0",
+      "file": "risk_model-0.3.0.json",
+      "trained_at": "2026-12-16",
+      "feature_schema_version": "cupel.ml.v3",
+      "dataset_hash": "adc0c46093b1b72a",
+      "holdout_roc_auc": 0.977,
+      "holdout_pr_auc": 0.9798,
+      "features": [
+        "value_retention",
+        "burst_ratio",
+        "counterparty_breadth",
+        "token_breadth",
+        "same_block_ratio",
+        "activity_volume",
+        "sender_only_share",
+        "max_fanout"
       ],
       "provisional": true,
-      "negatives": 135,
-      "negatives_source": "token holders (activity-diverse) plus censored block participants"
+      "window": "whole fetched history (not a 5-block case window)"
     }
   ]
 }
