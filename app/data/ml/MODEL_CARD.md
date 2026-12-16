@@ -129,6 +129,56 @@ training still degrades the real holdout: with the window features the damage fe
 -0.036 ROC AUC, which is progress and still not good enough to ship. The v2 artifact remains the
 deployed model until a v3 run beats it on the real holdout.
 
+## Window width, not the ratio: what the ablation and the sweep say
+
+Two experiments, run separately, because changing both at once is what produced the earlier confusing
+result.
+
+**Ablation.** Same rows, same split, v2's thirteen features only versus those plus `window_share`,
+versus those plus all three window features:
+
+| Feature set | ROC AUC | PR AUC | Precision at 25 | Selected |
+| --- | --- | --- | --- | --- |
+| v2 features | 0.933 | 0.947 | 0.96 | value retention, send-only share, same-block, out/in |
+| v2 + window_share | 0.933 | 0.947 | 0.96 | identical |
+| v2 + all three window features | 0.933 | 0.947 | 0.96 | identical |
+
+`window_share` adds nothing there, and the reason is structural: on wallets whose history was fetched
+completely, the window is the whole life, so the ratio is 1.0 for every row and carries no information.
+It only means something once capped wallets are in the sample, which is the point of having it.
+
+**Window sweep.** Same features, same sample, only the number of blocks each feature is computed over
+changes:
+
+| Window | ROC AUC | PR AUC | Precision at 25 | Recall at 1% FPR |
+| --- | --- | --- | --- | --- |
+| whole history | 0.952 | 0.963 | 1.00 | 0.677 |
+| 100 blocks | 0.864 | 0.877 | 0.92 | 0.349 |
+| 20 blocks | 0.698 | 0.730 | 0.80 | 0.219 |
+| 5 blocks | 0.765 | 0.731 | 0.68 | 0.108 |
+
+The window is the cost, and it is far larger than the 0.09 the earlier run suggested. Narrowing to five
+blocks throws away most of the shape the features describe. The 20-versus-5 wobble is noise on a
+holdout this size.
+
+**What that means for the product.** The app traces a short block range and scores inside it. These
+numbers say a model scored on that slice is much weaker than the same model scored on a wallet's wider
+history. The fix is to score on a wider view than the case itself - fetch more of each ranked wallet's
+history, cache it - rather than to narrow the features to suit the window. That is a serving change, not
+a modelling one, and it is the next thing to build.
+
+**The v0.3.0 artifact** uses the whole fetched history and keeps capped wallets, which the counters now
+make safe. On the real holdout: ROC AUC 0.977, PR AUC 0.980, precision at 25 1.00, recall at 1% FPR
+0.574, on 121 holdout wallets from 401 labelled. Cross-checked against the external sets it has never
+seen: Etherscan hack-tagged wallets land in the high band 69.1% of the time, OFAC-sanctioned 42.6%,
+and holdout ordinary wallets 0.0%. The transfer improved along with the holdout, which is the check that
+matters; a fit that gained on its own sample and lost on outside lists would have been the negative-class
+artefact again.
+
+This sample is not comparable to the 0.872 quoted earlier: the negative pool changed (token holders
+only, capped wallets kept) and the scam sample grew to 225. Treat the 0.977 as the number for this
+sample, not as an improvement in the model until it is measured on the same rows.
+
 ## Adversarial synthetic training: tried, measured, and it did not help
 
 The real labels can only show the shapes that happened to occur in them, and the model has no benign
