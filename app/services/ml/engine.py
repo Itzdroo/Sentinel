@@ -83,6 +83,7 @@ class MlRiskEngine:
             # The root is the victim in incident response: reported as the case
             # target, never scored as a suspect. Audit profiles review it.
             excluded.add(target.lower())
+        traced_events = list(events)
         trail = None
         if discovery is not None:
             # Discovery adds wallets to the ranking; it never rewrites the trace the
@@ -247,7 +248,7 @@ class MlRiskEngine:
             ),
             plain_summary=_plain_summary(
                 exit_hop=exit_hop,
-                events=events,
+                traced_events=traced_events,
                 trail=trail,
                 discovery_ranking=discovery_ranking,
                 budget=discovery.budget if discovery is not None else None,
@@ -326,25 +327,37 @@ def _short(address: str) -> str:
     return address if len(address) <= 12 else f"{address[:6]}...{address[-4:]}"
 
 
+def _count(value: int, noun: str) -> str:
+    """Thousands separators and a real plural: "1,231 transfers", "1 transfer"."""
+
+    return f"{value:,} {noun}{'' if value == 1 else 's'}"
+
+
 def _amount(value: float) -> str:
     if value >= 100:
         return f"{value:,.0f}"
     if value >= 1:
         return f"{value:,.2f}"
-    return f"{value:.4f}".rstrip("0").rstrip(".")
+    return f"{value:,.4f}".rstrip("0").rstrip(".")
 
 
-def _block_date(events: list[DecodedTransferEvent], tx_hash: str) -> str | None:
+def _event_when(events: list[DecodedTransferEvent], tx_hash: str) -> str | None:
     for event in events:
         if event.tx_hash == tx_hash and event.block_timestamp:
-            return datetime.fromtimestamp(event.block_timestamp, tz=timezone.utc).strftime("%d %b %Y")
+            moment = datetime.fromtimestamp(event.block_timestamp, tz=timezone.utc)
+            return moment.strftime("%d %b %Y at %H:%M UTC")
     return None
+
+
+def _block_span(events: list[DecodedTransferEvent]) -> tuple[int, int] | None:
+    blocks = [event.block_number for event in events]
+    return (min(blocks), max(blocks)) if blocks else None
 
 
 def _plain_summary(
     *,
     exit_hop: ExitHop | None,
-    events: list[DecodedTransferEvent],
+    traced_events: list[DecodedTransferEvent],
     trail,
     discovery_ranking: list,
     budget,
@@ -354,6 +367,9 @@ def _plain_summary(
     Composed from the assessment's own facts, one clause at a time, so nothing here
     can say more than the data does. No hedge words: where something is unknown it is
     stated as unknown, and where the trace is partial it says so in the same sentence.
+
+    Dates lead and block numbers follow in brackets, because a date is what a reader
+    can place and a block is what an auditor can check.
     """
 
     sentences: list[str] = []
@@ -364,65 +380,83 @@ def _plain_summary(
             "landed on an exchange, a token contract or a known protocol."
         )
     else:
-        when = _block_date(events, exit_hop.tx_hash)
+        when = _event_when(traced_events, exit_hop.tx_hash)
         sentences.append(
-            f"Funds first left the traced wallet at block {exit_hop.block_number}"
-            + (f" on {when}" if when else "")
-            + f": {_amount(exit_hop.amount)} {exit_hop.token_symbol} to {_short(exit_hop.address)}."
+            "Funds first left the traced wallet "
+            + (f"on {when} " if when else "")
+            + f"(block {exit_hop.block_number:,}): "
+            + f"{_amount(exit_hop.amount)} {exit_hop.token_symbol} to {_short(exit_hop.address)}."
         )
 
     if discovery_ranking:
         top = discovery_ranking[0]
         token = top.flow_token or "the traced token"
         sentences.append(
-            f"From there the money moved through {len(discovery_ranking)} further wallet(s) we "
-            f"found by following the transfers; the largest carried {top.flow_share:.0%} of the "
+            f"From there the money moved through {_count(len(discovery_ranking), 'further wallet')} "
+            f"we found by following the transfers; the largest carried {top.flow_share:.0%} of the "
             f"{token} flow it received and sits at {_short(top.address)}."
         )
     elif trail is not None and trail.visited:
         sentences.append(
-            f"Discovery followed {len(trail.visited)} wallet(s) beyond the traced one and none of "
-            "them carried a further share of the flow we could rank."
+            f"Discovery followed {_count(len(trail.visited), 'wallet')} beyond the traced one and none "
+            "of them carried a further share of the flow we could rank."
         )
 
-    limits: list[str] = []
-    if events:
-        blocks = [event.block_number for event in events]
-        limits.append(
-            f"This covers {len(events)} transfer(s) between blocks {min(blocks)} and {max(blocks)}, "
-            "so anything outside that range is not in it"
-        )
     if trail is not None:
         counts: dict[str, int] = {}
         for _, reason in trail.cold:
             counts[reason] = counts.get(reason, 0) + 1
         stops: list[str] = []
         if counts.get("held_position"):
-            stops.append(f"{counts['held_position']} still hold what they received")
+            held = counts["held_position"]
+            stops.append(
+                f"{_count(held, 'wallet')} still holding what {'it' if held == 1 else 'they'} received"
+            )
         if counts.get("known_exchange"):
-            stops.append(f"{counts['known_exchange']} reached a known exchange")
+            stops.append(f"{_count(counts['known_exchange'], 'wallet')} that reached a known exchange")
         if counts.get("below_threshold"):
-            stops.append(f"{counts['below_threshold']} received too small a share to follow")
+            stops.append(f"{_count(counts['below_threshold'], 'wallet')} below the value threshold")
         if counts.get("past_depth") and budget is not None:
-            stops.append(f"{counts['past_depth']} sit beyond the {budget.depth}-hop limit")
+            stops.append(f"{_count(counts['past_depth'], 'wallet')} beyond the {budget.depth}-hop limit")
         if counts.get("past_wallet_budget") and budget is not None:
             stops.append(
-                f"{counts['past_wallet_budget']} sit beyond the {budget.wallets}-wallet limit"
+                f"{_count(counts['past_wallet_budget'], 'wallet')} beyond the "
+                f"{budget.wallets}-wallet limit"
             )
         if stops:
             sentences.append("The trail goes cold here: " + "; ".join(stops) + ".")
+
+    limits: list[str] = []
+    span = _block_span(traced_events)
+    if span is not None:
+        low, high = span
+        where = (
+            f"at block {low:,}" if low == high else f"between blocks {low:,} and {high:,}"
+        )
+        limits.append(
+            f"The case itself traced {_count(len(traced_events), 'transfer')} {where}, so anything "
+            "outside that range is not in it"
+        )
+    if trail is not None and trail.events:
+        reach = _block_span(trail.events)
+        if reach is not None:
+            limits.append(
+                f"discovery read each wallet it followed back through its own history, as far as "
+                f"block {reach[0]:,}"
+            )
+
     tokens: dict[str, set[str]] = {}
     if trail is not None:
         for contract, symbol in trail.token_symbols.items():
             tokens.setdefault(symbol, set()).add(contract)
-    for event in events:
+    for event in traced_events:
         tokens.setdefault(event.token_symbol, set()).add(event.contract_address.lower())
     shared = {symbol: contracts for symbol, contracts in tokens.items() if len(contracts) > 1}
     if shared:
         symbol, contracts = sorted(shared.items(), key=lambda item: (-len(item[1]), item[0]))[0]
         limits.append(
-            f"{symbol} is used by {len(contracts)} different token contracts here, so read the "
-            "contract address rather than the ticker"
+            f"{symbol} is used by {_count(len(contracts), 'different token contract')} here, so read "
+            "the contract address rather than the ticker"
         )
     if limits:
         sentences.append("; ".join(limits) + ".")
