@@ -181,10 +181,12 @@ def test_engine_marks_discovered_wallets_and_keeps_the_trace_separate() -> None:
         graph, case, [], target=VICTIM, profile="defi_audit", discovery=discovery
     )
     assert widened is not None
-    rows = {row.address: row for row in widened.ranking}
-    assert LEAF.lower() in rows
-    assert rows[LEAF.lower()].discovered is True
-    assert rows[LEAF.lower()].flow_share is not None
+    # Discovered wallets get their own section: the risk ranking stays traced-only.
+    assert LEAF.lower() not in [row.address for row in widened.ranking]
+    discovered = {row.address: row for row in widened.discovery_ranking}
+    assert LEAF.lower() in discovered
+    assert discovered[LEAF.lower()].discovered is True
+    assert discovered[LEAF.lower()].flow_share is not None
     assert widened.discovered_wallets >= 1
     assert widened.discovery_note and "Discovery followed the flow" in widened.discovery_note
 
@@ -316,7 +318,7 @@ def test_the_api_carries_the_token_next_to_the_share() -> None:
     assessment = MlRiskEngine().assess(
         graph, case, [], target=VICTIM, profile="defi_audit", discovery=discovery
     )
-    rows = {row.address: row for row in assessment.ranking}
+    rows = {row.address: row for row in assessment.discovery_ranking}
     leaf = rows[LEAF.lower()]
     assert leaf.discovered is True
     assert leaf.flow_share == pytest.approx(1.0)
@@ -356,9 +358,68 @@ def test_the_headline_share_names_its_token() -> None:
     assessment = MlRiskEngine().assess(
         graph, case, [], target=VICTIM, profile="defi_audit", discovery=discovery
     )
-    rows = {row.address: row for row in assessment.ranking}
+    rows = {row.address: row for row in assessment.discovery_ranking}
     assert rows[LEAF.lower()].flow_token == "USDT"
     # The headline share and its token describe the same measurement.
     assert rows[LEAF.lower()].flow_token == max(
         rows[LEAF.lower()].flow_by_token, key=lambda entry: entry.share
     ).token
+
+
+def test_the_budget_weights_tokens_by_how_much_of_the_case_they_are() -> None:
+    """A dust token must not outrank the token the case is actually about."""
+
+    # One USDT transfer out of five traced events, four in the other token: the case is
+    # mostly about OTHER_TOKEN.
+    case = [
+        event(VICTIM, HOP, 100.0, 1),
+        event_on(OTHER_TOKEN, VICTIM, HOP, 10.0, 2, log_index=1),
+        event_on(OTHER_TOKEN, VICTIM, HOP, 10.0, 3, log_index=2),
+        event_on(OTHER_TOKEN, VICTIM, HOP, 10.0, 4, log_index=3),
+        event_on(OTHER_TOKEN, VICTIM, HOP, 10.0, 5, log_index=4),
+    ]
+    provider = StubProvider(
+        {
+            HOP: [
+                # a whole dust token, and a sliver of the token the case is about
+                event_on(TOKEN, HOP, LEAF, 5.0, 6),
+                event_on(OTHER_TOKEN, HOP, FAR, 40.0, 7, log_index=1),
+            ]
+        }
+    )
+    trail = ExpansionDiscovery(provider, DiscoveryBudget(depth=2, wallets=2, min_share=0.0)).expand(
+        case, VICTIM
+    )
+
+    # LEAF holds 100% of a token that accounts for one traced event in five, so its
+    # weighted share is 0.2; FAR holds all of the token the case is mostly about, 0.8.
+    # The single remaining slot goes to FAR, and LEAF is marked rather than dropped.
+    assert trail.flow_share[FAR] == pytest.approx(1.0)
+    assert trail.flow_weight[FAR] == pytest.approx(0.8)
+    assert LEAF not in trail.flow_share
+    assert (LEAF, COLD_BUDGET) in trail.cold
+
+
+def test_discovery_is_ordered_by_flow_not_by_score() -> None:
+    from app.services.graph_builder import GraphConstructionFactory
+    from app.services.ml.engine import MlRiskEngine
+
+    case = [event(VICTIM, HOP, 100.0, 1)]
+    graph = GraphConstructionFactory().build(case, max_depth=1)
+    provider = StubProvider(
+        {
+            HOP: [
+                event(HOP, LEAF, 80.0, 2),
+                event_on(TOKEN, HOP, FAR, 20.0, 3, log_index=1),
+            ]
+        }
+    )
+    discovery = ExpansionDiscovery(provider, DiscoveryBudget(depth=2, wallets=10, min_share=0.0))
+    assessment = MlRiskEngine().assess(
+        graph, case, [], target=VICTIM, profile="defi_audit", discovery=discovery
+    )
+    weights = [row.flow_weight for row in assessment.discovery_ranking]
+    assert weights == sorted(weights, reverse=True)
+    assert assessment.discovery_ranking[0].address == LEAF.lower()
+    assert all(row.discovered for row in assessment.discovery_ranking)
+    assert all(not row.discovered for row in assessment.ranking)
