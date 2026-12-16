@@ -391,8 +391,9 @@ function renderRankRow(row, traced) {
   if (found && row.flow_share !== null && row.flow_share !== undefined) {
     const share = document.createElement("span");
     share.className = "rank-share";
-    share.textContent = `${formatShare(row.flow_share)} of the flow`;
-    share.title = "Share of the traced flow this wallet carries, as discovery split it.";
+    share.textContent = `${formatShare(row.flow_share)} of the flow it received`;
+    share.title =
+      "Share of the flow that reached this wallet, measured inside one token contract: the largest of its per-token shares. Two wallets can each read 100% when they carry different tokens.";
     body.append(share);
   }
   body.append(drivers);
@@ -1397,7 +1398,7 @@ function buildReportHtml(payload) {
             .join(" &middot; ");
           const found = Boolean(row.discovered) && !traced.has(String(row.address).toLowerCase());
           const share = found && row.flow_share !== null && row.flow_share !== undefined
-            ? ` &middot; ${formatShare(row.flow_share)} of the flow`
+            ? ` &middot; ${formatShare(row.flow_share)} of the flow it received`
             : "";
           const source = found ? `found by discovery${share}` : "traced";
           return `<tr class="${found ? "found" : "traced"}">
@@ -1482,6 +1483,7 @@ function buildReportHtml(payload) {
       .discovery-label { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 9px;
         letter-spacing: 0.22em; text-transform: uppercase; color: #6f6a5f; }
       .discovery p { margin: 3px 0 0; max-width: 78ch; }
+      .note { margin: 8px 0 0; font-size: 9.5px; color: #6f6a5f; max-width: 82ch; }
       .metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; background: #e6e0d5; }
       .metric { background: #faf8f4; padding: 8px 10px; }
       .metric span { display: block; font-family: ui-monospace, "SF Mono", Menlo, monospace;
@@ -1515,6 +1517,7 @@ function buildReportHtml(payload) {
       <thead><tr><th>#</th><th>Wallet</th><th>Score</th><th>Band</th><th>Source</th><th>Why it ranked</th></tr></thead>
       <tbody>${rankingRows}</tbody>
     </table>
+    ${ml && ml.ranking && ml.ranking.some((row) => row.discovered) ? `<p class="note">A discovery share is measured inside one token contract: it is the largest of the wallet's per-token shares of the flow that reached it, so two wallets can each read 100% when they carry different tokens.</p>` : ""}
 
     <h2>Key metrics</h2>
     <div class="metrics">${metricCells}</div>
@@ -1674,4 +1677,4 @@ function debounce(callback, delay) {
     window.clearTimeout(timeoutId);
     timeoutId = window.setTimeout(() => callback(...args), delay);
   };
-  }
+    }
