@@ -297,6 +297,9 @@ class MlWalletRisk(BaseModel):
     # Largest single-token share of the traced flow, for ordering. It is a share of
     # that token's flow, not of the case, so it is never shown without its token.
     flow_share: float | None = Field(default=None, ge=0.0, le=1.0)
+    # The token the headline share was measured in, so it reads as "100% of USDT
+    # flow". Optional: a client that does not have it falls back to a bare share.
+    flow_token: str | None = None
     flow_by_token: list["MlFlowShare"] = Field(default_factory=list)
     drivers: list[MlRiskDriver] = Field(default_factory=list)
     evidence_tx_hashes: list[str] = Field(default_factory=list)
