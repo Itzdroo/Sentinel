@@ -10,6 +10,7 @@ from app.core.exceptions import AnalyzerError, DecodeError
 from app.models.schemas import AnalysisMetadata, AnalyzeRequest, DecodedTransferEvent, SankeyPayload
 import os
 from pathlib import Path
+from typing import Any
 
 from app.services.cases import CaseStore
 from app.services.complaint import ExchangeRegistry
@@ -24,6 +25,7 @@ from app.services.ingestion import IngestionEngine
 from app.services.persistence import AnalysisCache, provider_fingerprint
 from app.services.reporting import UseCaseReportBuilder
 from app.services.serializer import D3PayloadSerializer
+from app.services.tron_client import TronClient
 from app.services.web3_client import EthereumClient
 
 
@@ -47,14 +49,25 @@ class FlowAnalyzer:
         self.ml_risk = MlRiskEngine()
         self.report_builder = UseCaseReportBuilder()
         self.serializer = D3PayloadSerializer()
-        self._clients: dict[str, EthereumClient] = {}
+        self._clients: dict[str, Any] = {}
         self._etherscan_clients: dict[str, EtherscanClient] = {}
         self._provider_fingerprints: dict[str, str] = {}
 
-    def client_for(self, chain: str) -> EthereumClient:
+    def client_for(self, chain: str) -> Any:
+        """One trace client per chain, chosen by chain family.
+
+        Both clients expose the same surface - block range, transfer logs,
+        block timestamps, token metadata, an address codec - so ingestion and
+        everything after it is written once.
+        """
+
         if chain not in self._clients:
+            config = get_chain_config(chain)
             rpc_url = resolve_rpc_url(chain)
-            self._clients[chain] = EthereumClient(self.settings, rpc_url=rpc_url)
+            if config.family == "tron":
+                self._clients[chain] = TronClient(self.settings, api_url=rpc_url)
+            else:
+                self._clients[chain] = EthereumClient(self.settings, rpc_url=rpc_url)
             self._provider_fingerprints[chain] = provider_fingerprint(f"{chain}:{rpc_url}")
         return self._clients[chain]
 
@@ -85,6 +98,11 @@ class FlowAnalyzer:
         ingestion_result = self.ingestion.fetch(request, client)
         decoded_events: list[DecodedTransferEvent] = []
         warnings = list(ingestion_result.warnings)
+        if not ingestion_result.raw_logs and get_chain_config(request.chain).family == "tron":
+            warnings.append(
+                "No TRC-20 transfers involving this address in the block window. TRON traces start from a "
+                "wallet address; a token contract as the root has no transfers of its own to follow."
+            )
 
         for raw_log in ingestion_result.raw_logs:
             try:
@@ -96,6 +114,7 @@ class FlowAnalyzer:
                     token_metadata=token_metadata,
                     block_timestamp=block_timestamp,
                     explicit_abi=explicit_abi,
+                    codec=client.address_codec,
                 )
                 if self._within_timeline(request, decoded_event.block_timestamp):
                     decoded_events.append(decoded_event)
@@ -164,6 +183,7 @@ class FlowAnalyzer:
                 if role.role in {"swap_router_candidate", "liquidity_pool_candidate"}
             },
             narrow_block_window=request.narrow_block_window,
+            chain=request.chain,
         )
         if payload.ml_risk and payload.ml_risk.exit_hop:
             hop = payload.ml_risk.exit_hop
@@ -177,6 +197,10 @@ class FlowAnalyzer:
         return payload
 
     def _safe_contract_abi(self, chain: str, contract_address: str, warnings: list[str]) -> list[dict] | None:
+        if get_chain_config(chain).family != "evm":
+            # TRC-20 has no verified-source lookup in this app, and the Transfer
+            # signature is enough to decode USDT, so there is nothing to fetch.
+            return None
         try:
             return self.etherscan_for(chain).get_contract_abi(contract_address)
         except AnalyzerError as exc:
