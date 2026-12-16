@@ -369,9 +369,7 @@ function renderDiscoveredRow(row) {
 
   const meta = document.createElement("span");
   meta.className = "rank-meta";
-  const weight = Number(row.flow_weight);
-  const weightText = Number.isFinite(weight) ? ` \u00b7 ${formatCaseShare(weight)} of the case` : "";
-  meta.textContent = `${row.band} risk${weightText}`;
+  meta.textContent = `${row.band} risk${caseWeightText(row)}`;
 
   body.append(address, share, meta);
 
@@ -457,6 +455,26 @@ function primaryFlowToken(row) {
   const rows = row.flow_by_token || [];
   if (!rows.length) return null;
   return [...rows].sort((a, b) => (b.share || 0) - (a.share || 0))[0];
+}
+
+// A weight of zero means the wallet moved only tokens the traced case never saw, which
+// is not the same as moving nothing: say so instead of printing 0%.
+function caseWeightText(row) {
+  const weight = row.flow_weight;
+  if (weight === null || weight === undefined) return "";
+  const value = Number(weight);
+  if (!Number.isFinite(value)) return "";
+  if (value <= 0) return " \u00b7 none of the traced tokens";
+  return ` \u00b7 ${formatCaseShare(value)} of the case`;
+}
+
+function caseWeightCell(row) {
+  const weight = row.flow_weight;
+  if (weight === null || weight === undefined) return "&mdash;";
+  const value = Number(weight);
+  if (!Number.isFinite(value)) return "&mdash;";
+  if (value <= 0) return "none of the traced tokens";
+  return `${formatCaseShare(value)} of the case`;
 }
 
 function shareTitle(row) {
@@ -1512,8 +1530,7 @@ function buildReportHtml(payload) {
   const discoveredRows = ml && ml.discovery_ranking && ml.discovery_ranking.length
     ? ml.discovery_ranking
         .map((row) => {
-          const weight = Number(row.flow_weight);
-          const weightText = Number.isFinite(weight) ? `${formatCaseShare(weight)} of the case` : "&mdash;";
+          const weightText = caseWeightCell(row);
           return `<tr class="found">
             <td class="num">${String(row.rank).padStart(2, "0")}</td>
             <td class="addr">${escapeHtml(row.address)}</td>
@@ -1635,7 +1652,7 @@ function buildReportHtml(payload) {
     <h2>Found by discovery</h2>
     <p class="lede">Wallets the trace never reached, ordered by share of the traced flow. A share is measured inside one token contract, so the contract address identifies the token and the symbol in brackets is only its self-declared name.</p>
     <table class="rank">
-      <thead><tr><th>#</th><th>Wallet</th><th>Share of flow</th><th>Of the case</th><th>Score</th><th>Band</th></tr></thead>
+      <thead><tr><th>#</th><th>Wallet</th><th>Share of flow</th><th>Overlap with the case</th><th>Score</th><th>Band</th></tr></thead>
       <tbody>${discoveredRows}</tbody>
     </table>
     ${ml && ml.discovery_ranking && ml.discovery_ranking.length < Number(ml.discovered_wallets || 0) ? `<p class="note">${ml.discovery_ranking.length} of ${Number(ml.discovered_wallets)} discovered wallets shown.</p>` : ""}
@@ -1798,4 +1815,4 @@ function debounce(callback, delay) {
     window.clearTimeout(timeoutId);
     timeoutId = window.setTimeout(() => callback(...args), delay);
   };
-    }
+        }
