@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="en" data-theme="editorial">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Token check - Cupel</title>
+    <meta
+      name="description"
+      content="Paste a token contract address and see whether it is the real USDT, USDC or DAI, or a contract whose ticker was chosen to look like one."
+    />
+    <link rel="stylesheet" href="/static/themes.css" />
+    <link rel="stylesheet" href="/static/styles.css" />
+    <style>
+      .check-shell {
+        max-width: 940px;
+        margin: 0 auto;
+        padding: 0 44px 90px;
+        display: grid;
+        gap: 34px;
+      }
+
+      .brand-sub {
+        margin: 6px 0 0;
+        font-size: 10px;
+        letter-spacing: var(--label-spacing);
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+
+      .check-intro h2 {
+        font-family: var(--font-display);
+        font-weight: 400;
+        font-size: 32px;
+        letter-spacing: -0.02em;
+        margin: 0 0 12px;
+        max-width: 22ch;
+      }
+
+      .check-intro > p {
+        color: var(--muted);
+        margin: 0 0 26px;
+        max-width: 64ch;
+      }
+
+      .check-form {
+        display: flex;
+        gap: 14px;
+        align-items: flex-end;
+        flex-wrap: wrap;
+      }
+
+      .check-field {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .check-field.grow {
+        flex: 1 1 340px;
+      }
+
+      .check-field > span {
+        font-size: 10px;
+        letter-spacing: var(--label-spacing);
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+
+      .check-field input,
+      .check-field select {
+        background: var(--card-flat);
+        border: 1px solid var(--line-strong);
+        color: var(--ink);
+        padding: 12px 14px;
+        border-radius: var(--radius-sm);
+        font-family: var(--font-mono);
+        font-size: 14px;
+      }
+
+      .check-field input:focus,
+      .check-field select:focus {
+        outline: none;
+        border-color: var(--accent);
+      }
+
+      .check-submit {
+        background: var(--accent);
+        color: var(--accent-ink);
+        border: 1px solid var(--accent);
+        border-radius: var(--radius-sm);
+        padding: 13px 24px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .check-submit:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+
+      .check-examples {
+        margin: 18px 0 0;
+        font-size: 12px;
+        color: var(--muted);
+      }
+
+      .check-examples button {
+        background: none;
+        border: 0;
+        border-bottom: 1px solid var(--line-strong);
+        color: var(--ink);
+        cursor: pointer;
+        padding: 0 0 1px;
+        font-size: 12px;
+      }
+
+      .check-examples button + button {
+        margin-left: 6px;
+      }
+
+      .check-error {
+        border: 1px solid var(--accent);
+        border-radius: var(--radius);
+        padding: 16px 18px;
+      }
+
+      .check-error p {
+        margin: 0;
+      }
+
+      .check-error p + p {
+        margin-top: 8px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      .verdict {
+        border: 1px solid var(--line);
+        border-left: 3px solid var(--muted);
+        border-radius: var(--radius);
+        padding: 22px 24px;
+        display: grid;
+        gap: 10px;
+      }
+
+      .verdict[data-verdict="genuine"] {
+        border-left-color: var(--ink);
+      }
+
+      .verdict[data-verdict="impersonation"],
+      .verdict[data-verdict="suspicious"] {
+        border-left-color: var(--accent);
+      }
+
+      .verdict-label {
+        font-size: 10px;
+        letter-spacing: var(--label-spacing);
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+
+      .verdict h3 {
+        font-family: var(--font-display);
+        font-weight: 400;
+        font-size: 27px;
+        letter-spacing: -0.01em;
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+
+      .verdict p {
+        margin: 0;
+        max-width: 70ch;
+      }
+
+      .facts {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+        gap: 1px;
+        background: var(--line);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        overflow: hidden;
+      }
+
+      .fact {
+        background: var(--card-flat);
+        padding: 14px 16px;
+        display: grid;
+        gap: 6px;
+        align-content: start;
+      }
+
+      .fact > span {
+        font-size: 10px;
+        letter-spacing: var(--label-spacing);
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+
+      .fact > strong {
+        font-weight: 500;
+        font-family: var(--font-mono);
+        font-size: 13px;
+        overflow-wrap: anywhere;
+      }
+
+      .fact a {
+        color: var(--ink);
+        font-family: var(--font-mono);
+        font-size: 13px;
+        overflow-wrap: anywhere;
+      }
+
+      .section-title {
+        font-size: 10px;
+        letter-spacing: var(--label-spacing);
+        text-transform: uppercase;
+        color: var(--muted);
+        margin: 0 0 12px;
+      }
+
+      .evidence {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: grid;
+        gap: 12px;
+      }
+
+      .evidence li {
+        border-top: 1px solid var(--line);
+        padding-top: 12px;
+        display: grid;
+        gap: 4px;
+      }
+
+      .evidence b {
+        font-weight: 500;
+      }
+
+      .evidence span {
+        color: var(--muted);
+        overflow-wrap: anywhere;
+      }
+
+      .evidence a {
+        color: var(--ink);
+        font-size: 12px;
+      }
+
+      table.chars {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12px;
+      }
+
+      table.chars th {
+        text-align: left;
+        font-weight: 400;
+        color: var(--muted);
+        font-size: 10px;
+        letter-spacing: var(--label-spacing);
+        text-transform: uppercase;
+        padding: 0 12px 8px 0;
+        border-bottom: 1px solid var(--line);
+      }
+
+      table.chars td {
+        padding: 9px 12px 9px 0;
+        border-bottom: 1px solid var(--line);
+        font-family: var(--font-mono);
+        vertical-align: top;
+      }
+
+      table.chars td.glyph {
+        font-size: 19px;
+        line-height: 1.1;
+      }
+
+      table.chars td.glyph.invisible {
+        font-family: var(--font-body);
+        font-size: 12px;
+        color: var(--muted);
+      }
+
+      .note-list {
+        margin: 0;
+        padding-left: 18px;
+        color: var(--muted);
+        font-size: 13px;
+        display: grid;
+        gap: 8px;
+      }
+
+      .check-scope {
+        border-top: 1px solid var(--line);
+        padding-top: 24px;
+        display: grid;
+        gap: 14px;
+      }
+
+      .check-scope h2 {
+        font-family: var(--font-display);
+        font-weight: 400;
+        font-size: 20px;
+        margin: 0;
+      }
+
+      .check-scope p,
+      .check-scope li {
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      .check-scope ul {
+        margin: 0;
+        padding-left: 18px;
+        display: grid;
+        gap: 6px;
+      }
+
+      details summary {
+        cursor: pointer;
+        font-size: 13px;
+        color: var(--ink);
+      }
+
+      .provided {
+        display: grid;
+        gap: 6px;
+        margin-top: 12px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+
+      .provided code {
+        color: var(--ink);
+      }
+
+      @media (max-width: 720px) {
+        .check-shell {
+          padding: 0 20px 60px;
+        }
+
+        .check-intro h2 {
+          font-size: 26px;
+        }
+
+        html[data-theme="editorial"] .topbar {
+          padding: 28px 20px 20px;
+        }
+      }
+    </style>
+    <script src="/static/check.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <h1>Cupel</h1>
+        <p class="brand-sub">Token check</p>
+      </div>
+      <div class="topbar-right">
+        <a class="topbar-link" href="/">Trace a wallet</a>
+      </div>
+    </header>
+
+    <main class="check-shell">
+      <section class="check-intro" aria-label="Check a token contract">
+        <h2>Is this contract the token it says it is?</h2>
+        <p>
+          Paste a token contract address. Cupel reads the contract's own symbol, name and decimals,
+          compares them with the real contracts, and shows you the evidence either way. No account,
+          no case, no charge.
+        </p>
+        <form id="check-form" class="check-form" novalidate>
+          <label class="check-field">
+            <span>Chain</span>
+            <select id="chain" name="chain"></select>
+          </label>
+          <label class="check-field grow">
+            <span>Token contract address</span>
+            <input
+              id="address"
+              name="address"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="0x... or T..."
+              required
+            />
+          </label>
+          <button class="check-submit" id="check-button" type="submit">Check token</button>
+        </form>
+        <p class="check-examples">
+          Try
+          <button type="button" data-chain="ethereum" data-address="0xdAC17F958D2ee523a2206206994597C13D831ec7">
+            real USDT on Ethereum
+          </button>
+          or
+          <button type="button" data-chain="tron" data-address="TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t">
+            real USDT on TRON
+          </button>
+        </p>
+      </section>
+
+      <section id="result" aria-live="polite" hidden></section>
+
+      <section class="check-scope" aria-label="What this checks">
+        <h2>What this does and does not check</h2>
+        <ul>
+          <li>
+            It reads the contract itself: <code>symbol()</code>, <code>name()</code> and
+            <code>decimals()</code>, and whether there is contract code at the address at all.
+          </li>
+          <li>
+            It compares the ticker against a fixed list of well-known contracts, folding the
+            characters a reader cannot see: Cyrillic, Greek, Cherokee, Lisu, Coptic and fullwidth
+            letters, and the zero-width characters used to pad a ticker.
+          </li>
+          <li>
+            It does not score the token's economics, its liquidity, its holders or its contract
+            logic. A contract that is not on the protected list is not thereby safe, and a clean
+            verdict is not a clean bill of health.
+          </li>
+        </ul>
+        <details id="protected-details">
+          <summary>Which contracts it compares against</summary>
+          <div class="provided" id="protected-list">Loading the list...</div>
+        </details>
+      </section>
+    </main>
+  </body>
+</html>

@@ -15,6 +15,7 @@ EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 
 EVENT_VISIT = "visit"
 EVENT_ANALYSIS = "analysis"
+EVENT_TOKEN_CHECK = "token_check"
 
 
 def hash_visitor(ip: str | None, user_agent: str | None, salt: str) -> str:
@@ -201,11 +202,14 @@ class AnalyticsStore:
     def summary(self) -> dict[str, object]:
         visits, unique_visitors = self._count_events(EVENT_VISIT)
         analyses, unique_analysts = self._count_events(EVENT_ANALYSIS)
+        token_checks, unique_checkers = self._count_events(EVENT_TOKEN_CHECK)
         return {
             "visits": visits,
             "unique_visitors": unique_visitors,
             "analyses": analyses,
             "unique_analysts": unique_analysts,
+            "token_checks": token_checks,
+            "unique_token_checkers": unique_checkers,
             "signups": len(self.list_signups()),
             "daily": self._daily_counts(),
             "backend": self.backend,
