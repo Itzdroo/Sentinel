@@ -54,6 +54,7 @@ class MlRiskEngine:
         target: str,
         profile: str = "incident_response",
         chain_facts=None,
+        history_provider=None,
         exchange_addresses: frozenset[str] = frozenset(),
         protocol_addresses: frozenset[str] = frozenset(),
         narrow_block_window: int = 2,
@@ -92,6 +93,31 @@ class MlRiskEngine:
                 profiles = build_profiles(
                     events, narrow_block_window=narrow_block_window, lifetime_transfers=lifetime
                 )
+
+        if history_provider is not None:
+            # Widen only the wallets that can appear in the ranking: each page of
+            # history is an API call, and counterparties nobody will read are not
+            # worth one.
+            widened = {}
+            for address in profiles:
+                if address in excluded:
+                    continue
+                extra = history_provider.history(address)
+                if not extra:
+                    continue
+                case_events = [
+                    event
+                    for event in events
+                    if address in (event.from_address.lower(), event.to_address.lower())
+                ]
+                profile_after = build_profiles(
+                    case_events + extra,
+                    narrow_block_window=narrow_block_window,
+                    lifetime_transfers={address: _lifetime_hint(profiles.get(address), extra)},
+                ).get(address)
+                if profile_after is not None:
+                    widened[address] = profile_after
+            profiles.update(widened)
 
         node_lookup = _lowercase_nodes(graph)
         # Incident response walks down from the exit hop; the audit profiles
@@ -200,3 +226,13 @@ def _note(exit_hop: ExitHop | None, ranked: int, model: RiskModel, findings: int
     if model.caveat:
         parts.append(model.caveat)
     return " ".join(parts)
+
+def _lifetime_hint(profile, extra: list[DecodedTransferEvent]) -> int:
+    """A floor for the lifetime count when widening is on.
+
+    The chain-facts cache is the authority; without it, the best available
+    statement is "at least as many transfers as we have seen".
+    """
+
+    seen = len(extra) + (profile.event_count if profile is not None else 0)
+    return max(seen, 1)
