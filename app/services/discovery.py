@@ -91,7 +91,10 @@ class DiscoveryTrail:
     token_symbols: dict[str, str] = field(default_factory=dict)
     # The largest single-token share. Useful for ordering inside the budget, and
     # misleading on its own: it is a share of that token's flow, not of the case.
+    # ``flow_token`` names the token that share was measured in, so the number can
+    # always be read as "100% of USDT" rather than a bare percentage.
     flow_share: dict[str, float] = field(default_factory=dict)
+    flow_token: dict[str, str] = field(default_factory=dict)
     cold: list[tuple[str, str]] = field(default_factory=list)
     visited: list[str] = field(default_factory=list)
 
@@ -163,6 +166,9 @@ class ExpansionDiscovery:
                     continue
                 trail.flow_share[address] = share
                 trail.flow_by_token[address] = dict(best_tokens.get(address, {}))
+                trail.flow_token[address] = self._top_token(
+                    best_tokens.get(address, {}), trail.token_symbols
+                )
                 if address in exchanges:
                     trail.cold.append((address, COLD_EXCHANGE))
                     continue
@@ -193,6 +199,15 @@ class ExpansionDiscovery:
 
         trail.cold.sort(key=lambda item: (item[1], item[0]))
         return trail
+
+    @staticmethod
+    def _top_token(split: dict[str, float], symbols: dict[str, str]) -> str:
+        """The token the headline share was measured in."""
+
+        if not split:
+            return "UNKNOWN"
+        contract = max(split.items(), key=lambda item: item[1])[0]
+        return symbols.get(contract, "UNKNOWN")
 
     @staticmethod
     def _split(
