@@ -152,6 +152,11 @@ def main() -> None:
         help="sample negatives so their transfer-count spread matches the positives",
     )
     parser.add_argument(
+        "--drop-censored",
+        action="store_true",
+        help="drop wallets whose history ran past the page cap (the pre-v3 behaviour)",
+    )
+    parser.add_argument(
         "--synthetic",
         default="",
         help="JSONL of simulated rows to add to the training half only (never the holdout)",
@@ -162,13 +167,16 @@ def main() -> None:
     negatives = load_rows(
         [BUILD_DIR / "negatives.jsonl", BUILD_DIR / "negatives-holders.jsonl"]
     )
-    # A wallet whose history ran past the page cap is censored: what it looks
-    # like is the fetch depth, not the wallet. Both classes are held to the
-    # same rule, so neither class is "the one that got cut off".
+    # A wallet whose history ran past the page cap used to be dropped, because
+    # what it looked like was the fetch depth rather than the wallet. The window
+    # features (window_share, activity_rate) measure that directly, so a capped
+    # wallet is no longer ambiguous and can stay. --drop-censored keeps the old
+    # behaviour for comparison.
     before = (len(positives), len(negatives))
-    positives = [row for row in positives if not row.get("censored")]
-    negatives = [row for row in negatives if not row.get("censored")]
-    print(f"uncensored: {len(positives)}/{before[0]} positives, {len(negatives)}/{before[1]} negatives")
+    if args.drop_censored:
+        positives = [row for row in positives if not row.get("censored")]
+        negatives = [row for row in negatives if not row.get("censored")]
+    print(f"rows: {len(positives)}/{before[0]} positives, {len(negatives)}/{before[1]} negatives (censored dropped: {args.drop_censored})")
     describe_activity(positives, "positives")
     describe_activity(negatives, "negatives (raw)")
     if args.match_activity:
