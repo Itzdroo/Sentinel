@@ -304,6 +304,21 @@ html[data-theme="editorial"] .graph-banner strong {
   fill: var(--node-venue);
 }
 
+/* A grouped bucket stands for wallets that were not drawn one by one, so it is
+   hatched rather than solid: it must not read as one more wallet. */
+.node-group.role-bucket .node-bar {
+  fill: var(--node-plain);
+  fill-opacity: 0.32;
+  stroke: var(--node-plain);
+  stroke-width: 0.9;
+  stroke-dasharray: 2.5 2.5;
+}
+
+.node-group.role-bucket .node-label {
+  fill: var(--muted);
+  font-style: italic;
+}
+
 .node-group.sankey:hover .node-bar,
 .node-group.sankey.is-selected .node-bar {
   fill: var(--ink);
@@ -402,6 +417,12 @@ html[data-theme="editorial"] .graph-banner strong {
 .legend-dot.role-venue {
   background: transparent;
   border: 1.5px solid var(--node-venue);
+}
+
+.legend-dot.role-bucket {
+  background: transparent;
+  border: 1.2px dashed var(--node-plain);
+  border-radius: 2px;
 }
 
 .legend-line span {
