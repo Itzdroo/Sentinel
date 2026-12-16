@@ -7,7 +7,7 @@ Cupel is source-available under the **Business Source License 1.1**. The binding
 - Read all of the source.
 - Run it, including in production, to work the cases you or your organisation handle. Commercial use, law-enforcement use and use by a public authority are all explicitly allowed. A cyber-crime cell, a law firm, an exchange's compliance desk or a solo investigator can all use it on real cases.
 - Change it, and pass your changes on.
-- Use the hosted demo at <https://sentinel-avfp.onrender.com/>.
+- Use the hosted demo at <https://cupel.onrender.com/>.
 
 ## What needs a commercial licence from Dhruv Rajagopalan
 
@@ -17,7 +17,7 @@ Free of charge is fine: a proof of concept, an evaluation, an internal tool you 
 
 ## What changes on 2030-12-16
 
-The licence converts to the **Mozilla Public License 2.0** on that date, and every restriction above ends. From then on Cupel is ordinary open source: use it, including commercially, keep the notices, and no one needs to ask. MPL 2.0 is permissive with a light file-level copyleft, which means changes to Sentinel's own files stay open while your own separate code does not.
+The licence converts to the **Mozilla Public License 2.0** on that date, and every restriction above ends. From then on Cupel is ordinary open source: use it, including commercially, keep the notices, and no one needs to ask. MPL 2.0 is permissive with a light file-level copyleft, which means changes to Cupel's own files stay open while your own separate code does not.
 
 ## Why this licence
 
