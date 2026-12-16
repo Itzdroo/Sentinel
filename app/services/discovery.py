@@ -99,6 +99,9 @@ class DiscoveryTrail:
     # dust token cannot outrank the token the case is about. This is the number the
     # budget selects on and the discovery section is ordered by.
     flow_weight: dict[str, float] = field(default_factory=dict)
+    # How much of the case each token accounts for, so any ordering of per-token shares
+    # can break ties the same way the walk does.
+    case_weights: dict[str, float] = field(default_factory=dict)
     cold: list[tuple[str, str]] = field(default_factory=list)
     visited: list[str] = field(default_factory=list)
 
@@ -154,6 +157,7 @@ class ExpansionDiscovery:
 
         best_tokens: dict[str, dict[str, float]] = {}
         case_weights = self._case_token_weights(events)
+        trail.case_weights = dict(case_weights)
         # The case target holds all of every token it moved, so each token starts at 1.0
         # and splits from there, token by token.
         root_shares = {contract: 1.0 for contract in case_weights}
@@ -190,7 +194,7 @@ class ExpansionDiscovery:
                 trail.flow_share[address] = max(token_shares.values(), default=0.0)
                 trail.flow_weight[address] = self._weight(token_shares, case_weights)
                 trail.flow_token[address] = self._top_token(
-                    best_tokens.get(address, {}), trail.token_symbols
+                    best_tokens.get(address, {}), trail.token_symbols, case_weights
                 )
                 if address in exchanges:
                     trail.cold.append((address, COLD_EXCHANGE))
@@ -266,12 +270,23 @@ class ExpansionDiscovery:
         return min(1.0, sum(share * case_weights.get(contract, 0.0) for contract, share in split.items()))
 
     @staticmethod
-    def _top_token(split: dict[str, float], symbols: dict[str, str]) -> str:
-        """The token the headline share was measured in."""
+    def _top_token(
+        split: dict[str, float], symbols: dict[str, str], case_weights: dict[str, float]
+    ) -> str:
+        """The token the headline share was measured in.
+
+        Ties are broken toward the token the case is mostly about, then by address.
+        Two tokens can both be at 1.0 - an impostor contract that imitates USDT and the
+        real one, say - and picking the impostor would name a token that accounts for
+        none of the case, so the tie has to follow the case weight rather than the
+        order the dict happens to hold.
+        """
 
         if not split:
             return "UNKNOWN"
-        contract = max(split.items(), key=lambda item: item[1])[0]
+        contract = sorted(
+            split.items(), key=lambda item: (-item[1], -case_weights.get(item[0], 0.0), item[0])
+        )[0][0]
         return symbols.get(contract, "UNKNOWN")
 
     @staticmethod
