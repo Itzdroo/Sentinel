@@ -84,6 +84,13 @@ class DiscoveryTrail:
     """What a walk found, how much of the flow each wallet carries, and where it stopped."""
 
     events: list[DecodedTransferEvent] = field(default_factory=list)
+    # The share of the traced flow a wallet carries, per token contract. This is the
+    # honest shape: a wallet can carry all of one token's flow and a sliver of
+    # another, and a single number cannot say which.
+    flow_by_token: dict[str, dict[str, float]] = field(default_factory=dict)
+    token_symbols: dict[str, str] = field(default_factory=dict)
+    # The largest single-token share. Useful for ordering inside the budget, and
+    # misleading on its own: it is a share of that token's flow, not of the case.
     flow_share: dict[str, float] = field(default_factory=dict)
     cold: list[tuple[str, str]] = field(default_factory=list)
     visited: list[str] = field(default_factory=list)
@@ -128,7 +135,15 @@ class ExpansionDiscovery:
         known = {(event.tx_hash, event.log_index) for event in events}
         already_cold: set[str] = set()
 
-        frontier = self._split(events, root, 1.0)
+        best_tokens: dict[str, dict[str, float]] = {}
+        frontier = {
+            child: max(split.values())
+            for child, split in self._split(events, root, 1.0).items()
+        }
+        for child, split in self._split(events, root, 1.0).items():
+            best_tokens[child] = dict(split)
+        for event in events:
+            trail.token_symbols.setdefault(event.contract_address.lower(), event.token_symbol)
         for hop in range(1, self.budget.depth + 1):
             if not frontier:
                 break
@@ -147,6 +162,7 @@ class ExpansionDiscovery:
                         trail.cold.append((address, COLD_THRESHOLD))
                     continue
                 trail.flow_share[address] = share
+                trail.flow_by_token[address] = dict(best_tokens.get(address, {}))
                 if address in exchanges:
                     trail.cold.append((address, COLD_EXCHANGE))
                     continue
@@ -158,13 +174,18 @@ class ExpansionDiscovery:
                         continue
                     known.add(key)
                     trail.events.append(event.model_copy(update={"depth": min(hop, 4)}))
+                for event in history:
+                    trail.token_symbols.setdefault(event.contract_address.lower(), event.token_symbol)
                 children = self._split(history, address, share)
                 if not children:
                     trail.cold.append((address, COLD_HELD))
-                for child, child_share in children.items():
+                for child, split in children.items():
                     if child in trail.flow_share or child == root:
                         continue
-                    next_frontier[child] = max(next_frontier.get(child, 0.0), child_share)
+                    entry = best_tokens.setdefault(child, {})
+                    for contract, token_share in split.items():
+                        entry[contract] = max(entry.get(contract, 0.0), token_share)
+                    next_frontier[child] = max(next_frontier.get(child, 0.0), max(entry.values()))
             frontier = next_frontier
             if hop == self.budget.depth and frontier:
                 for address in frontier:
@@ -174,7 +195,9 @@ class ExpansionDiscovery:
         return trail
 
     @staticmethod
-    def _split(events: list[DecodedTransferEvent], address: str, share: float) -> dict[str, float]:
+    def _split(
+        events: list[DecodedTransferEvent], address: str, share: float
+    ) -> dict[str, dict[str, float]]:
         """Split ``share`` across a wallet's outgoing transfers, per token contract.
 
         Two properties have to hold at once. Unit safety: amounts are only ever
@@ -195,15 +218,16 @@ class ExpansionDiscovery:
                 key = event.contract_address.lower()
                 totals[key] = totals.get(key, 0.0) + event.amount
 
-        best: dict[str, float] = {}
+        split: dict[str, dict[str, float]] = {}
         for event in events:
             if event.from_address.lower() != address:
                 continue
-            total = totals.get(event.contract_address.lower(), 0.0)
+            contract = event.contract_address.lower()
+            total = totals.get(contract, 0.0)
             if total <= 0:
                 continue
             child = event.to_address.lower()
-            candidate = share * event.amount / total
-            if candidate > best.get(child, 0.0):
-                best[child] = candidate
-        return {child: min(value, share) for child, value in best.items()}
+            candidate = min(share * event.amount / total, share)
+            entry = split.setdefault(child, {})
+            entry[contract] = max(entry.get(contract, 0.0), candidate)
+        return split
