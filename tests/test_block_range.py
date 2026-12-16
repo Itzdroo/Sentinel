@@ -30,6 +30,8 @@ def test_block_range_capped_with_warning():
     class FakeClient:
         def __init__(self):
             self.settings = settings
+            self.max_block_range = settings.max_block_range
+            self.max_block_range = settings.max_block_range
             self.seen = None
 
         def resolve_block_range(self, from_block, to_block):
@@ -56,6 +58,7 @@ def test_block_range_within_cap_not_clamped():
     class FakeClient:
         def __init__(self):
             self.settings = settings
+            self.max_block_range = settings.max_block_range
 
         def resolve_block_range(self, from_block, to_block):
             return from_block, 104
