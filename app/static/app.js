@@ -299,7 +299,8 @@ function renderMlRisk(ml) {
   if (ml.exit_hop) {
     const eyebrow = document.createElement("span");
     eyebrow.className = "eyebrow";
-    eyebrow.textContent = "Exit hop";
+    eyebrow.textContent = "First hop out";
+    eyebrow.title = "Exit hop: the first transfer out of the traced wallet that did not land on an exchange or a contract.";
     const address = document.createElement("code");
     address.textContent = ml.exit_hop.address;
     const meta = document.createElement("span");
@@ -309,10 +310,11 @@ function renderMlRisk(ml) {
   } else {
     const empty = document.createElement("span");
     empty.className = "hop-meta";
-    empty.textContent = "No exit hop: every transfer out landed on an exchange or a contract.";
+    empty.textContent = "Nothing left the traced wallet as a plain transfer: every transfer out landed on an exchange or a contract.";
     hopBox.append(empty);
   }
 
+  renderPlainSummary(ml);
   renderDiscovery(ml);
   list.replaceChildren(...(ml.ranking || []).map((row) => renderRankRow(row)));
   renderCap("#ml-ranking-count", (ml.ranking || []).length, ml.wallets_scored, "traced");
@@ -388,6 +390,41 @@ function renderDiscoveredRow(row) {
 function tracedWallets() {
   const nodes = state.payload?.nodes || [];
   return new Set(nodes.map((node) => String(node.id).toLowerCase()));
+}
+
+// What happened, in sentences, for a reader who does not work in forensics. Written by
+// the assessment; the page only renders it and renders nothing when it is absent.
+// Plain names for the metrics a reader meets before any technical term.
+const PLAIN_METRICS = {
+  recipient_count: "Wallets that received funds",
+  high_severity_findings: "High-severity findings",
+  dispersal_candidate_count: "Wallets worth a closer look",
+  first_block: "First block",
+  last_block: "Last block",
+  transfer_count: "Transfers",
+  token_symbol_count: "Tokens seen",
+  graph_density: "How connected the graph is",
+  protocol_candidate_count: "Likely protocol contracts",
+};
+
+function plainMetricName(key) {
+  return PLAIN_METRICS[key] || titleCase(key);
+}
+
+function plainSummaryText(payload) {
+  if (!payload) return "";
+  const candidate = payload.plain_summary || payload.report?.plain_summary || payload.ml_risk?.plain_summary;
+  if (Array.isArray(candidate)) return candidate.filter(Boolean).join(" ");
+  return String(candidate || "").trim();
+}
+
+function renderPlainSummary(ml) {
+  const block = document.querySelector("#ml-summary");
+  const text = document.querySelector("#ml-summary-text");
+  if (!block || !text) return;
+  const summary = plainSummaryText(state.payload) || (ml && ml.plain_summary ? String(ml.plain_summary) : "");
+  block.hidden = !summary;
+  text.textContent = summary;
 }
 
 function renderDiscovery(ml) {
@@ -504,19 +541,25 @@ function renderRankRow(row) {
   const meta = document.createElement("span");
   meta.className = "rank-meta";
   const hops = row.hops_from_exit_hop
-    ? ` \u00b7 ${row.hops_from_exit_hop} hop${row.hops_from_exit_hop > 1 ? "s" : ""} from exit`
+    ? ` \u00b7 ${row.hops_from_exit_hop} hop${row.hops_from_exit_hop > 1 ? "s" : ""} downstream`
     : "";
   meta.textContent = `${row.band} risk${hops}`;
-  const drivers = document.createElement("span");
-  drivers.className = "rank-drivers";
+  meta.title = "Band is the model's risk band; hops are counted from the exit hop, the first hop out.";
+  const drivers = document.createElement("details");
+  drivers.className = "rank-tech";
+  const summary = document.createElement("summary");
+  summary.textContent = "Why it scored this way";
+  const driverLine = document.createElement("span");
+  driverLine.className = "rank-drivers";
   const ordered = [...(row.drivers || [])].sort((a, b) => b.contribution - a.contribution);
-  drivers.textContent = ordered
+  driverLine.textContent = ordered
     .slice(0, 3)
     .map(
       (driver) =>
         `${driver.label} ${formatDriverValue(driver)} ${driver.contribution >= 0 ? "+" : "\u2212"}${Math.abs(driver.contribution).toFixed(2)}`,
     )
     .join(" \u00b7 ");
+  drivers.append(summary, driverLine);
   body.append(address, meta, drivers);
 
   const score = document.createElement("span");
@@ -1489,15 +1532,16 @@ function buildReportHtml(payload) {
   const metadata = payload.metadata || {};
   const anomalies = payload.anomalies || [];
   const ml = payload.ml_risk || null;
+  const plainSummary = plainSummaryText(payload);
   const generated = new Date().toLocaleString();
 
   const hopBlock = ml && ml.exit_hop
     ? `<div class="hop">
-         <div class="hop-label">Exit hop</div>
+         <div class="hop-label">First hop out</div>
          <div class="hop-addr">${escapeHtml(ml.exit_hop.address)}</div>
          <div class="hop-meta">${escapeHtml(formatAmount(ml.exit_hop.amount))} ${escapeHtml(ml.exit_hop.token_symbol)} left at block ${ml.exit_hop.block_number}</div>
        </div>`
-    : `<p class="muted">No exit hop: every transfer out of the traced wallet landed on an exchange or a contract.</p>`;
+    : `<p class="muted">Nothing left the traced wallet as a plain transfer: every transfer out landed on an exchange or a contract.</p>`;
 
   const discoveryBlock = ml && ml.discovery_note
     ? `<div class="discovery">
@@ -1506,6 +1550,7 @@ function buildReportHtml(payload) {
        </div>`
     : "";
 
+  const technical = [];
   const rankingRows = ml && ml.ranking && ml.ranking.length
     ? ml.ranking
         .map((row) => {
@@ -1516,16 +1561,16 @@ function buildReportHtml(payload) {
                 `${escapeHtml(driver.label)} ${driver.contribution >= 0 ? "+" : "&minus;"}${Math.abs(driver.contribution).toFixed(2)}`,
             )
             .join(" &middot; ");
+          technical.push(`<li><span class="addr">${escapeHtml(row.address)}</span> &middot; ${why}</li>`);
           return `<tr>
             <td class="num">${String(row.rank).padStart(2, "0")}</td>
             <td class="addr">${escapeHtml(row.address)}</td>
             <td class="num">${row.score.toFixed(2)}</td>
             <td>${escapeHtml(row.band)}</td>
-            <td class="why">${why}</td>
           </tr>`;
         })
         .join("")
-    : `<tr><td colspan="5" class="muted">No traced wallets were ranked for this case.</td></tr>`;
+    : `<tr><td colspan="4" class="muted">No traced wallets were ranked for this case.</td></tr>`;
 
   const discoveredRows = ml && ml.discovery_ranking && ml.discovery_ranking.length
     ? ml.discovery_ranking
@@ -1544,7 +1589,7 @@ function buildReportHtml(payload) {
     : `<tr><td colspan="6" class="muted">Discovery added no wallets to this case.</td></tr>`;
 
   const metricCells = Object.entries(report.key_metrics || {})
-    .map(([key, value]) => `<div class="metric"><span>${escapeHtml(titleCase(key))}</span>${escapeHtml(String(value))}</div>`)
+    .map(([key, value]) => `<div class="metric"><span>${escapeHtml(plainMetricName(key))}</span>${escapeHtml(String(value))}</div>`)
     .join("");
 
   const list = (items, fallback) =>
@@ -1609,6 +1654,11 @@ function buildReportHtml(payload) {
         letter-spacing: 0.04em; color: #6f6a5f; }
       tr.found .src { color: #b8471f; }
       tr.found td { background: #f3eee6; }
+      .plain-summary { border-top: 1px solid #d6cfc1; border-bottom: 1px solid #d6cfc1;
+        padding: 12px 0; margin: 0 0 6px; }
+      .plain-summary p { margin: 0; font-size: 13px; line-height: 1.6; color: #17150f; }
+      ul.tech { font-size: 9.5px; color: #6f6a5f; }
+      ul.tech li { margin-bottom: 6px; }
       .discovery { border-left: 2px solid #6f6a5f; padding: 4px 0 4px 14px; margin: 0 0 16px; }
       .discovery-label { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 9px;
         letter-spacing: 0.22em; text-transform: uppercase; color: #6f6a5f; }
@@ -1633,6 +1683,7 @@ function buildReportHtml(payload) {
     </div>
     <h1>${escapeHtml(report.title || "Investigation Report")}</h1>
     <p class="lede">${escapeHtml(report.summary || "")}</p>
+    ${plainSummary ? `<div class="plain-summary"><p>${escapeHtml(plainSummary)}</p></div>` : ""}
     <div class="meta">
       <span>Chain <b>${escapeHtml(metadata.chain || "")}</b></span>
       <span>Target <b>${escapeHtml(metadata.target || "")}</b></span>
@@ -1644,7 +1695,7 @@ function buildReportHtml(payload) {
     ${hopBlock}
     ${discoveryBlock}
     <table class="rank">
-      <thead><tr><th>#</th><th>Wallet</th><th>Score</th><th>Band</th><th>Why it ranked</th></tr></thead>
+      <thead><tr><th>#</th><th>Wallet</th><th>Score</th><th>Band</th></tr></thead>
       <tbody>${rankingRows}</tbody>
     </table>
     ${ml && ml.ranking && ml.ranking.length < Number(ml.wallets_scored || 0) ? `<p class="note">${ml.ranking.length} of ${Number(ml.wallets_scored)} traced wallets shown; the ranking is capped.</p>` : ""}
@@ -1671,6 +1722,10 @@ function buildReportHtml(payload) {
 
     <h2>Anomalies</h2>
     ${findings.length ? `<ul>${findings.join("")}</ul>` : `<p class="muted">No anomaly findings.</p>`}
+
+    <h2>Technical detail</h2>
+    <p class="muted">The model features behind each traced wallet's score, for the record.</p>
+    ${technical.length ? `<ul class="tech">${technical.join("")}</ul>` : `<p class="muted">No traced wallet was scored.</p>`}
 
     <h2>Warnings</h2>
     ${list(metadata.warnings, "No warnings.")}
