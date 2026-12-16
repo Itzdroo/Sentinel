@@ -37,6 +37,7 @@ class Settings(BaseModel):
     database_url: str | None = None
     admin_key: str | None = None
     analytics_db_path: Path = Field(default=APP_DIR.parent / "data" / "analytics.sqlite3")
+    ml_history_pages: int = Field(default=2, ge=0, le=10)
     analytics_salt: str = Field(default="sentinel-demo-analytics")
 
     @classmethod
@@ -65,5 +66,6 @@ class Settings(BaseModel):
             database_url=os.getenv("DATABASE_URL") or None,
             admin_key=os.getenv("ADMIN_KEY") or None,
             analytics_db_path=Path(os.getenv("ANALYTICS_DB_PATH", str(APP_DIR.parent / "data" / "analytics.sqlite3"))),
+            ml_history_pages=int(os.getenv("ML_HISTORY_PAGES", "2")),
             analytics_salt=os.getenv("ANALYTICS_SALT", "sentinel-demo-analytics"),
         )
