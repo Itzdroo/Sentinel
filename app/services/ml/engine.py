@@ -79,13 +79,14 @@ class MlRiskEngine:
             # The root is the victim in incident response: reported as the case
             # target, never scored as a suspect. Audit profiles review it.
             excluded.add(target.lower())
+        trail = None
         if discovery is not None:
             # Discovery adds wallets to the ranking; it never rewrites the trace the
             # investigator ran, so the case's own evidence stays exactly as traced.
-            found = discovery.expand(events, target)
-            if found:
-                events = events + found
-                graph = _with_discovered_edges(graph, found)
+            trail = discovery.expand(events, target, exchange_addresses=exchange_addresses)
+            if trail.events:
+                events = events + trail.events
+                graph = _with_discovered_edges(graph, trail.events)
                 profiles = build_profiles(events, narrow_block_window=narrow_block_window)
         if history_provider is not None:
             # Widen only the wallets that can appear in the ranking: each page of
@@ -134,6 +135,12 @@ class MlRiskEngine:
                 score=score,
                 band=_band(score, self.model),
                 hops_from_exit_hop=hops,
+                discovered=trail is not None and address in trail.flow_share,
+                flow_share=(
+                    round(trail.flow_share[address], 6)
+                    if trail is not None and address in trail.flow_share
+                    else None
+                ),
                 drivers=[
                     MlRiskDriver(
                         feature=driver.feature,
@@ -160,6 +167,8 @@ class MlRiskEngine:
             exit_hop=exit_hop,
             ranking=ranking,
             wallets_scored=len(profiles),
+            discovered_wallets=len(trail.flow_share) if trail is not None else 0,
+            discovery_note=trail.note() if trail is not None else None,
             note=_note(exit_hop, len(ranking), self.model, len(findings)),
         )
 
