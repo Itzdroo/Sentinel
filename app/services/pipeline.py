@@ -20,6 +20,8 @@ from app.services.feature_store import FeatureStore
 from app.services.graph_builder import GraphConstructionFactory
 from app.services.heuristics import ForensicsHeuristicsEngine
 from app.services.ml import MlRiskEngine
+from app.services.plain_text import amount as fmt_amount
+from app.services.plain_text import at_block
 from app.services.wallet_history import HistoryBudget, WalletHistoryCache, WalletHistoryProvider
 from app.services.discovery import DiscoveryBudget, ExpansionDiscovery
 from app.services.ingestion import IngestionEngine
@@ -183,10 +185,19 @@ class FlowAnalyzer:
         )
         if payload.ml_risk and payload.ml_risk.exit_hop:
             hop = payload.ml_risk.exit_hop
+            stamp = next(
+                (
+                    event.block_timestamp
+                    for event in decoded_events
+                    if event.tx_hash == hop.tx_hash and event.block_timestamp
+                ),
+                None,
+            )
             report.highlights.insert(
                 0,
-                f"Funds first left the traced wallet to {hop.address} at block {hop.block_number} "
-                f"({hop.amount:g} {hop.token_symbol}); the ranking below starts from that hop.",
+                f"Funds first left the traced wallet to {hop.address} "
+                f"{at_block(hop.block_number, stamp)} "
+                f"({fmt_amount(hop.amount)} {hop.token_symbol}); the ranking below starts from that hop.",
             )
         if self.settings.cache_enabled and request.use_cache:
             self.cache.set(request, payload, provider_fingerprint=fingerprint)
