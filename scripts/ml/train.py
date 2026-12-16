@@ -75,12 +75,13 @@ def cross_validated_auc(Z: np.ndarray, y: np.ndarray, columns: list[int], l2: fl
     return float(np.nanmean(scores)) if scores else float("nan")
 
 
-def select_features(Z: np.ndarray, y: np.ndarray) -> tuple[list[int], dict]:
+def select_features(Z: np.ndarray, y: np.ndarray, pool: list[int] | None = None) -> tuple[list[int], dict]:
     chosen: list[int] = []
     trace: dict[str, float] = {}
     best = -1.0
+    allowed = list(range(Z.shape[1])) if pool is None else pool
     while len(chosen) < MAX_FEATURES:
-        candidates = [(cross_validated_auc(Z, y, chosen + [index], 1.0), index) for index in range(Z.shape[1]) if index not in chosen]
+        candidates = [(cross_validated_auc(Z, y, chosen + [index], 1.0), index) for index in allowed if index not in chosen]
         if not candidates:
             break
         score, index = max(candidates, key=lambda pair: pair[0])
@@ -157,6 +158,11 @@ def main() -> None:
         help="drop wallets whose history ran past the page cap (the pre-v3 behaviour)",
     )
     parser.add_argument(
+        "--allow-features",
+        default="",
+        help="comma-separated feature names to restrict the selection pool to (ablation control)",
+    )
+    parser.add_argument(
         "--synthetic",
         default="",
         help="JSONL of simulated rows to add to the training half only (never the holdout)",
@@ -211,7 +217,12 @@ def main() -> None:
     Z_test = (X[test_idx] - means) / scales
     y_train, y_test = y[train_idx], y[test_idx]
 
-    chosen, trace = select_features(Z_train, y_train)
+    pool = None
+    if args.allow_features:
+        wanted = {name.strip() for name in args.allow_features.split(",") if name.strip()}
+        pool = [index for index, name in enumerate(FEATURE_NAMES) if name in wanted]
+        print(f"feature pool: {len(pool)} of {len(FEATURE_NAMES)} - {sorted(wanted)}")
+    chosen, trace = select_features(Z_train, y_train, pool)
     cv_by_l2 = {l2: cross_validated_auc(Z_train, y_train, chosen, l2) for l2 in L2_GRID}
     l2 = max(cv_by_l2, key=lambda key: cv_by_l2[key])
     weights, intercept = M.fit_logistic(Z_train[:, chosen], y_train, l2=l2)
