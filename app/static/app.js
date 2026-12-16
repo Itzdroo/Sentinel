@@ -315,19 +315,34 @@ function renderMlRisk(ml) {
 
   renderDiscovery(ml);
   list.replaceChildren(...(ml.ranking || []).map((row) => renderRankRow(row)));
+  renderCap("#ml-ranking-count", (ml.ranking || []).length, ml.wallets_scored, "traced");
   renderDiscoveryRanking(ml);
   note.textContent = `Ranking signal, not a probability. ${ml.note}`;
+}
+
+// Both lists are capped, so say when one is: a reader counting rows against the note
+// should not have to guess why the numbers disagree.
+function renderCap(selector, shown, total, label) {
+  const element = document.querySelector(selector);
+  if (!element) return;
+  const counted = Number(total);
+  if (!Number.isFinite(counted) || counted <= shown) {
+    element.hidden = true;
+    element.textContent = "";
+    return;
+  }
+  element.hidden = false;
+  element.textContent = `${shown} of ${counted} ${label} wallets shown`;
 }
 
 function renderDiscoveryRanking(ml) {
   const block = document.querySelector("#ml-discovered");
   const list = document.querySelector("#ml-discovered-ranking");
-  const count = document.querySelector("#ml-discovered-count");
-  if (!block || !list || !count) return;
+  if (!block || !list) return;
   const rows = ml.discovery_ranking || [];
   block.hidden = rows.length === 0;
-  count.textContent = rows.length ? `${rows.length}` : "";
   list.replaceChildren(...rows.map((row) => renderDiscoveredRow(row)));
+  renderCap("#ml-discovered-count", rows.length, ml.discovered_wallets, "discovered");
 }
 
 // Wallets discovery added, ordered by share of the traced flow. A symbol is attacker
@@ -380,21 +395,15 @@ function tracedWallets() {
 function renderDiscovery(ml) {
   const block = document.querySelector("#ml-discovery");
   const text = document.querySelector("#ml-discovery-note");
-  const count = document.querySelector("#ml-discovery-count");
-  if (!block || !text || !count) return;
+  if (!block || !text) return;
   const sentence = (ml.discovery_note || "").trim();
   if (!sentence) {
     block.hidden = true;
     text.textContent = "";
-    count.textContent = "";
     return;
   }
   block.hidden = false;
   text.textContent = sentence;
-  // The count belongs to the section, which counts the rows it draws. Nothing here
-  // repeats a total that could disagree with what the reader can see.
-  count.textContent = "";
-  count.hidden = true;
 }
 
 function formatShare(value) {
@@ -1621,6 +1630,7 @@ function buildReportHtml(payload) {
       <thead><tr><th>#</th><th>Wallet</th><th>Score</th><th>Band</th><th>Why it ranked</th></tr></thead>
       <tbody>${rankingRows}</tbody>
     </table>
+    ${ml && ml.ranking && ml.ranking.length < Number(ml.wallets_scored || 0) ? `<p class="note">${ml.ranking.length} of ${Number(ml.wallets_scored)} traced wallets shown; the ranking is capped.</p>` : ""}
 
     <h2>Found by discovery</h2>
     <p class="lede">Wallets the trace never reached, ordered by share of the traced flow. A share is measured inside one token contract, so the contract address identifies the token and the symbol in brackets is only its self-declared name.</p>
@@ -1628,6 +1638,7 @@ function buildReportHtml(payload) {
       <thead><tr><th>#</th><th>Wallet</th><th>Share of flow</th><th>Of the case</th><th>Score</th><th>Band</th></tr></thead>
       <tbody>${discoveredRows}</tbody>
     </table>
+    ${ml && ml.discovery_ranking && ml.discovery_ranking.length < Number(ml.discovered_wallets || 0) ? `<p class="note">${ml.discovery_ranking.length} of ${Number(ml.discovered_wallets)} discovered wallets shown.</p>` : ""}
 
     <h2>Key metrics</h2>
     <div class="metrics">${metricCells}</div>
@@ -1787,4 +1798,4 @@ function debounce(callback, delay) {
     window.clearTimeout(timeoutId);
     timeoutId = window.setTimeout(() => callback(...args), delay);
   };
-              }
+    }
