@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Callable
 from uuid import uuid4
 
+from app.core.addressing import EVM_CODEC, AddressCodec
 from app.models.schemas import WatchlistAlert, WatchlistEntry
 from app.services.web3_client import EthereumClient
 
@@ -30,11 +31,11 @@ class WatchlistStore:
         with self._connect() as connection:
             connection.execute(
                 "insert into watchlist(watch_id, chain, address, label, created_at, last_checked_block) values (?, ?, ?, ?, ?, null)",
-                (watch_id, chain, address.lower(), label or "", created_at),
+                (watch_id, chain, address, label or "", created_at),
             )
             connection.commit()
         return WatchlistEntry(
-            watch_id=watch_id, chain=chain, address=address.lower(), label=label,
+            watch_id=watch_id, chain=chain, address=address, label=label,
             created_at=created_at, last_checked_block=None,
         )
 
@@ -183,7 +184,7 @@ class WatchlistScanner:
         alerts = [
             alert
             for log in logs[:ALERT_SCAN_LIMIT]
-            if (alert := alert_from_log(entry, log)) is not None
+            if (alert := alert_from_log(entry, log, client.address_codec)) is not None
         ]
         self.store.add_alerts(alerts)
         self.store.set_checked(entry.watch_id, latest)
@@ -192,16 +193,20 @@ class WatchlistScanner:
         return alerts
 
 
-def alert_from_log(entry: WatchlistEntry, log: dict[str, Any]) -> WatchlistAlert | None:
+def alert_from_log(
+    entry: WatchlistEntry,
+    log: dict[str, Any],
+    codec: AddressCodec = EVM_CODEC,
+) -> WatchlistAlert | None:
     topics = log.get("topics", [])
     if len(topics) < 3:
         return None
-    sender = "0x" + str(topics[1])[-40:].lower()
-    recipient = "0x" + str(topics[2])[-40:].lower()
+    sender = codec.from_topic(topics[1])
+    recipient = codec.from_topic(topics[2])
     watched = entry.address.lower()
-    if sender == watched:
+    if sender.lower() == watched:
         direction, counterparty = "outgoing", recipient
-    elif recipient == watched:
+    elif recipient.lower() == watched:
         direction, counterparty = "incoming", sender
     else:
         return None
@@ -212,7 +217,7 @@ def alert_from_log(entry: WatchlistEntry, log: dict[str, Any]) -> WatchlistAlert
         alert_id=uuid4().hex[:12],
         watch_id=entry.watch_id,
         chain=entry.chain,
-        watched_address=watched,
+        watched_address=entry.address,
         tx_hash=tx_hash,
         block_number=int(log.get("blockNumber", 0)),
         direction=direction,
