@@ -1,0 +1,33 @@
+{
+  "generated_from": "transcribed from the model card on 2026-12-16 because the labelled dataset is not in the repo; rerun scripts/ml/compare_models.py --write-card to refresh",
+  "rows": [
+    {
+      "model": "Logistic (shipped)",
+      "roc_auc": 0.872,
+      "pr_auc": 0.905,
+      "precision_at_25": 0.92,
+      "explainable": "exact: intercept plus one term per feature"
+    },
+    {
+      "model": "LightGBM, depth 2",
+      "roc_auc": 0.921,
+      "pr_auc": 0.927,
+      "precision_at_25": 0.96,
+      "explainable": "SHAP additive, exact for the trees"
+    },
+    {
+      "model": "LightGBM, depth 3",
+      "roc_auc": 0.923,
+      "pr_auc": 0.928,
+      "precision_at_25": 0.96,
+      "explainable": "SHAP additive, exact for the trees"
+    },
+    {
+      "model": "Random forest",
+      "roc_auc": 0.91,
+      "pr_auc": 0.913,
+      "precision_at_25": 0.92,
+      "explainable": "feature importances only, nothing per wallet"
+    }
+  ]
+}
