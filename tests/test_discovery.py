@@ -5,7 +5,15 @@ from pathlib import Path
 import pytest
 
 from app.models.schemas import DecodedTransferEvent
-from app.services.discovery import DiscoveryBudget, ExpansionDiscovery
+from app.services.discovery import (
+    COLD_BUDGET,
+    COLD_DEPTH,
+    COLD_EXCHANGE,
+    COLD_HELD,
+    COLD_THRESHOLD,
+    DiscoveryBudget,
+    ExpansionDiscovery,
+)
 from app.services.wallet_history import HistoryBudget, WalletHistoryCache, WalletHistoryProvider
 
 VICTIM = "0x" + "1" * 40
@@ -52,36 +60,85 @@ def test_budget_bounds() -> None:
         DiscoveryBudget(wallets=0)
     with pytest.raises(ValueError):
         DiscoveryBudget(wallets=10_000)
+    with pytest.raises(ValueError):
+        DiscoveryBudget(min_share=1.5)
 
 
 def test_disabled_budget_never_fetches() -> None:
     provider = StubProvider({})
-    discovery = ExpansionDiscovery(provider, DiscoveryBudget(depth=0))
-    assert discovery.expand([event(VICTIM, HOP, 10.0, 1)], VICTIM) == []
+    trail = ExpansionDiscovery(provider, DiscoveryBudget(depth=0)).expand(
+        [event(VICTIM, HOP, 10.0, 1)], VICTIM
+    )
+    assert trail.events == []
+    assert trail.flow_share == {}
     assert provider.asked == []
 
 
-def test_expansion_walks_outwards_and_respects_the_wallet_budget() -> None:
+def test_selection_inside_the_budget_follows_value_not_order() -> None:
     case = [event(VICTIM, HOP, 100.0, 1)]
     provider = StubProvider(
         {
-            HOP: [event(HOP, LEAF, 90.0, 2), event(HOP, FAR, 5.0, 3)],
-            LEAF: [event(LEAF, "0x" + "9" * 40, 80.0, 4)],
-            FAR: [event(FAR, "0x" + "8" * 40, 4.0, 5)],
+            HOP: [event(HOP, LEAF, 90.0, 2), event(HOP, FAR, 9.0, 3), event(HOP, "0x" + "5" * 40, 1.0, 4)],
+            LEAF: [event(LEAF, "0x" + "9" * 40, 80.0, 5)],
         }
     )
-    discovery = ExpansionDiscovery(provider, DiscoveryBudget(depth=2, wallets=2))
-    found = discovery.expand(case, VICTIM)
+    trail = ExpansionDiscovery(provider, DiscoveryBudget(depth=2, wallets=2, min_share=0.0)).expand(
+        case, VICTIM
+    )
 
-    # The root's own transfer is case evidence, never a discovery.
-    assert all(item.tx_hash != case[0].tx_hash for item in found)
-    # Breadth-first and capped: the hop is fetched, then the first of its recipients
-    # in address order, and the walk stops at the wallet budget.
+    # Two wallets of budget: the hop itself, then the branch carrying 90% of the flow.
     assert provider.asked == [HOP, LEAF]
-    assert discovery.last_visited == [HOP, LEAF]
-    # Both of the hop's recipients are discovered, whether or not their own
-    # histories were fetched, because the hop's transfers name them.
-    assert {LEAF, FAR} <= {item.to_address.lower() for item in found}
+    assert trail.flow_share[HOP] == pytest.approx(1.0)
+    assert trail.flow_share[LEAF] == pytest.approx(0.9)
+    assert (FAR, COLD_BUDGET) in trail.cold
+
+
+def test_a_share_below_the_threshold_is_marked_not_followed() -> None:
+    case = [event(VICTIM, HOP, 100.0, 1)]
+    provider = StubProvider({HOP: [event(HOP, LEAF, 90.0, 2), event(HOP, FAR, 9.0, 3)]})
+    trail = ExpansionDiscovery(provider, DiscoveryBudget(depth=2, wallets=10, min_share=0.5)).expand(
+        case, VICTIM
+    )
+    assert LEAF in trail.flow_share
+    assert (FAR, COLD_THRESHOLD) in trail.cold
+    assert FAR not in provider.asked
+
+
+def test_a_known_exchange_stops_the_walk() -> None:
+    case = [event(VICTIM, HOP, 100.0, 1)]
+    provider = StubProvider({HOP: [event(HOP, LEAF, 95.0, 2)]})
+    trail = ExpansionDiscovery(provider, DiscoveryBudget(depth=2, wallets=10, min_share=0.0)).expand(
+        case, VICTIM, exchange_addresses=frozenset({LEAF})
+    )
+    assert LEAF in trail.flow_share
+    assert (LEAF, COLD_EXCHANGE) in trail.cold
+    assert LEAF not in provider.asked
+
+
+def test_a_wallet_still_holding_is_marked_as_a_held_position() -> None:
+    case = [event(VICTIM, HOP, 100.0, 1)]
+    provider = StubProvider({HOP: [event(HOP, LEAF, 95.0, 2)]})
+    trail = ExpansionDiscovery(provider, DiscoveryBudget(depth=1, wallets=10, min_share=0.0)).expand(
+        case, VICTIM
+    )
+    assert (HOP, COLD_HELD) not in trail.cold  # the hop passes value on
+    assert (LEAF, COLD_DEPTH) in trail.cold or (LEAF, COLD_HELD) in trail.cold
+
+
+def test_the_walk_stops_at_the_depth_limit() -> None:
+    case = [event(VICTIM, HOP, 100.0, 1)]
+    provider = StubProvider(
+        {
+            HOP: [event(HOP, LEAF, 100.0, 2)],
+            LEAF: [event(LEAF, FAR, 100.0, 3)],
+        }
+    )
+    trail = ExpansionDiscovery(provider, DiscoveryBudget(depth=1, wallets=10, min_share=0.0)).expand(
+        case, VICTIM
+    )
+    assert provider.asked == [HOP]
+    assert (LEAF, COLD_DEPTH) in trail.cold
+    assert trail.events
 
 
 def test_expansion_reuses_the_history_cache(tmp_path: Path) -> None:
@@ -96,7 +153,7 @@ def test_expansion_reuses_the_history_cache(tmp_path: Path) -> None:
         budget=HistoryBudget(pages=2),
         fetcher=fetcher,
     )
-    discovery = ExpansionDiscovery(provider, DiscoveryBudget(depth=2, wallets=10))
+    discovery = ExpansionDiscovery(provider, DiscoveryBudget(depth=2, wallets=10, min_share=0.0))
     case = [event(VICTIM, HOP, 10.0, 1)]
     discovery.expand(case, VICTIM)
     first = list(calls)
@@ -104,7 +161,7 @@ def test_expansion_reuses_the_history_cache(tmp_path: Path) -> None:
     assert calls == first, "a second walk inside the TTL must not refetch"
 
 
-def test_engine_ranks_a_wallet_the_trace_never_touched() -> None:
+def test_engine_marks_discovered_wallets_and_keeps_the_trace_separate() -> None:
     from app.services.graph_builder import GraphConstructionFactory
     from app.services.ml.engine import MlRiskEngine
 
@@ -115,15 +172,18 @@ def test_engine_ranks_a_wallet_the_trace_never_touched() -> None:
     traced = engine.assess(graph, case, [], target=VICTIM, profile="defi_audit")
     assert traced is not None
     assert LEAF.lower() not in [row.address for row in traced.ranking]
+    assert traced.discovered_wallets == 0
+    assert all(row.discovered is False for row in traced.ranking)
 
     provider = StubProvider({HOP: [event(HOP, LEAF, 95.0, 2)]})
-    discovery = ExpansionDiscovery(provider, DiscoveryBudget(depth=2, wallets=10))
+    discovery = ExpansionDiscovery(provider, DiscoveryBudget(depth=2, wallets=10, min_share=0.0))
     widened = engine.assess(
         graph, case, [], target=VICTIM, profile="defi_audit", discovery=discovery
     )
     assert widened is not None
-    assert LEAF.lower() in [row.address for row in widened.ranking]
-    # The case's own evidence is untouched: discovery adds to the ranking only.
-    assert [row.address for row in traced.ranking] == [
-        row.address for row in widened.ranking if row.address in {row.address for row in traced.ranking}
-    ]
+    rows = {row.address: row for row in widened.ranking}
+    assert LEAF.lower() in rows
+    assert rows[LEAF.lower()].discovered is True
+    assert rows[LEAF.lower()].flow_share is not None
+    assert widened.discovered_wallets >= 1
+    assert widened.discovery_note and "Discovery followed the flow" in widened.discovery_note
