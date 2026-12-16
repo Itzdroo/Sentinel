@@ -39,6 +39,7 @@ CACHE_DIR = Path("/tmp/cupel-ml-cache")
 SEED = 20261215
 MIN_TRANSFERS = 4
 MAX_PAGES = 2
+WINDOW_BLOCKS = 5
 
 
 def to_event(item: dict) -> DecodedTransferEvent | None:
@@ -76,13 +77,55 @@ def _epoch(value: str | None) -> int:
     return int(parsed.replace(tzinfo=parsed.tzinfo or timezone.utc).timestamp())
 
 
+def busiest_window(events: list, window_blocks: int) -> list:
+    """The slice of a wallet's history a case would actually see.
+
+    A case scans a handful of blocks. Training on a wallet's whole history and
+    serving on a five-block slice is a mismatch that makes every count feature
+    mean something different at training time than at scoring time.
+    """
+
+    if window_blocks <= 0 or not events:
+        return events
+    by_block: dict[int, list] = {}
+    for event in events:
+        by_block.setdefault(event.block_number, []).append(event)
+    ordered = sorted(by_block)
+    best_start, best_count = ordered[0], -1
+    for start in ordered:
+        count = sum(len(by_block[block]) for block in ordered if 0 <= block - start < window_blocks)
+        if count > best_count:
+            best_start, best_count = start, count
+    return [event for block in ordered if 0 <= block - best_start < window_blocks for event in by_block[block]]
+
+
 def wallet_row(
-    address: str, transfers: list[dict], label: int, source: str, *, censored: bool = False
+    address: str,
+    transfers: list[dict],
+    label: int,
+    source: str,
+    *,
+    censored: bool = False,
+    lifetime: int | None = None,
+    window_blocks: int = 0,
 ) -> dict | None:
     events = [event for event in (to_event(item) for item in transfers) if event is not None]
     if len(events) < MIN_TRANSFERS:
         return None
-    profiles = build_profiles(events)
+    observed = len(events)
+    full_blocks = [event.block_number for event in events]
+    full_age_days = (max(full_blocks) - min(full_blocks)) * 12.0 / 86_400.0 if full_blocks else 0.0
+    # Blockscout's counter is occasionally zero for a wallet that plainly has a
+    # history. Never claim a wallet has less history than we fetched, and never
+    # invent more than the counter says.
+    if lifetime is not None:
+        lifetime = max(int(lifetime), observed)
+    events = busiest_window(events, window_blocks)
+    profiles = build_profiles(
+        events,
+        lifetime_transfers={address.lower(): lifetime} if lifetime else None,
+        account_age_days={address.lower(): full_age_days},
+    )
     profile = profiles.get(address.lower())
     if profile is None:
         return None
@@ -91,6 +134,8 @@ def wallet_row(
         "label": label,
         "source": source,
         "transfers": len(events),
+        "lifetime_transfers": lifetime,
+        "window_blocks": window_blocks,
         "censored": censored,
         "first_block": profile.first_block,
         "last_block": profile.last_block,
@@ -152,10 +197,13 @@ def build_positives(client: BlockscoutClient, rows: Rows, wanted: int, budget: f
             continue
         try:
             transfers, has_more = client.token_transfers_capped(address, max_pages=MAX_PAGES)
+            counters = client.lifetime_counters(address)
         except BlockscoutError as exc:
             print(f"positives: {address}: {exc}")
             continue
-        rows.add(wallet_row(address, transfers, 1, "scamsniffer", censored=has_more))
+        rows.add(
+            wallet_row(address, transfers, 1, "scamsniffer", censored=has_more, lifetime=counters.get("token_transfers"), window_blocks=WINDOW_BLOCKS)
+        )
         if index % 40 == 0:
             print(f"positives: {index}/{len(candidates)} scanned, {len(rows)} rows, {client.requests} requests")
     print(f"positives: done, {len(rows)} rows, {client.requests} requests, {client.cache_hits} cache hits")
@@ -212,10 +260,13 @@ def build_negatives(client: BlockscoutClient, rows: Rows, wanted: int, budget: f
             excluded.add(address)
             try:
                 transfers, has_more = client.token_transfers_capped(address, max_pages=MAX_PAGES)
+                counters = client.lifetime_counters(address)
             except BlockscoutError as exc:
                 print(f"negatives: {address}: {exc}")
                 continue
-            rows.add(wallet_row(address, transfers, 0, "ordinary_eoa", censored=has_more))
+            rows.add(
+                wallet_row(address, transfers, 0, "ordinary_eoa", censored=has_more, lifetime=counters.get("token_transfers"), window_blocks=WINDOW_BLOCKS)
+            )
         if len(rows) % 25 == 0:
             print(f"negatives: {len(rows)}/{wanted} rows, {client.requests} requests")
     print(f"negatives: done, {len(rows)} rows, {client.requests} requests, {client.cache_hits} cache hits")
@@ -234,7 +285,7 @@ HOLDER_TOKENS: tuple[tuple[str, str], ...] = (
 )
 
 
-def fetch_many(client: BlockscoutClient, addresses: list[str], *, workers: int = 4) -> list[tuple[str, list[dict] | None, bool]]:
+def fetch_many(client: BlockscoutClient, addresses: list[str], *, workers: int = 4) -> list[tuple]:
     """Fetch several wallets' histories at once.
 
     Sequential fetching is the whole cost of building this dataset, and the
@@ -247,10 +298,11 @@ def fetch_many(client: BlockscoutClient, addresses: list[str], *, workers: int =
     def one(address: str):
         try:
             transfers, has_more = client.token_transfers_capped(address, max_pages=MAX_PAGES)
+            counters = client.lifetime_counters(address)
         except BlockscoutError as exc:
             print(f"fetch {address}: {exc}")
-            return address, None, False
-        return address, transfers, has_more
+            return address, None, False, None
+        return address, transfers, has_more, counters.get("token_transfers")
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         return list(pool.map(one, addresses))
@@ -286,10 +338,12 @@ def build_holders(client: BlockscoutClient, rows: Rows, wanted: int, budget: flo
         print(f"holders {symbol}: {len(candidates)} ordinary candidates from {len(holders)} holders")
         pending = [address for address in candidates if address not in rows.seen]
         pending = pending[: max(0, wanted - len(rows))]
-        for address, transfers, has_more in fetch_many(client, pending, workers=args_workers[0]):
+        for address, transfers, has_more, lifetime in fetch_many(client, pending, workers=args_workers[0]):
             if transfers is None:
                 continue
-            rows.add(wallet_row(address, transfers, 0, "ordinary_holder", censored=has_more))
+            rows.add(
+                wallet_row(address, transfers, 0, "ordinary_holder", censored=has_more, lifetime=lifetime, window_blocks=WINDOW_BLOCKS)
+            )
         print(f"holders {symbol}: {len(rows)} rows so far")
     print(f"holders: done, {len(rows)} rows, {client.requests} requests, {client.cache_hits} cache hits")
 
@@ -307,10 +361,12 @@ def build_external(client: BlockscoutClient, budget: float) -> None:
         if time.monotonic() > deadline:
             print(f"external {source}: budget reached, {len(rows)} rows")
             break
-        for address, transfers, has_more in fetch_many(client, pending, workers=args_workers[0]):
+        for address, transfers, has_more, lifetime in fetch_many(client, pending, workers=args_workers[0]):
             if transfers is None:
                 continue
-            rows.add(wallet_row(address, transfers, label, source, censored=has_more))
+            rows.add(
+                wallet_row(address, transfers, label, source, censored=has_more, lifetime=lifetime, window_blocks=WINDOW_BLOCKS)
+            )
         print(f"external {source}: {len(rows)} rows")
         if time.monotonic() > deadline:
             return
