@@ -321,6 +321,8 @@ class MlRiskAssessment(BaseModel):
     decision_threshold: float = Field(ge=0.0, le=1.0)
     exit_hop: ExitHop | None = None
     ranking: list[MlWalletRisk] = Field(default_factory=list)
+    # Traced wallets scored for the risk ranking. Discovered wallets are counted
+    # separately, so the two always add up and neither hides the other.
     wallets_scored: int = Field(default=0, ge=0)
     discovered_wallets: int = Field(default=0, ge=0)
     # Discovered wallets are about flow, not risk, so they are not sorted as if they
