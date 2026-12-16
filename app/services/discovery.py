@@ -165,7 +165,12 @@ class ExpansionDiscovery:
                         already_cold.add(address)
                         trail.cold.append((address, COLD_BUDGET))
                     continue
-                if share < self.budget.min_share:
+                # The threshold filters on the wallet's own share of the token flow it
+                # received, not on the case-weighted number: a wallet carrying a minor
+                # token is still part of the trail and belongs in the report, low down.
+                # The weight is only ever used for ordering.
+                raw_share = max(best_tokens.get(address, {}).values(), default=0.0)
+                if raw_share < self.budget.min_share:
                     if address not in already_cold:
                         already_cold.add(address)
                         trail.cold.append((address, COLD_THRESHOLD))
