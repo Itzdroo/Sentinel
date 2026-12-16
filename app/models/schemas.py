@@ -300,6 +300,9 @@ class MlWalletRisk(BaseModel):
     # The token the headline share was measured in, so it reads as "100% of USDT
     # flow". Optional: a client that does not have it falls back to a bare share.
     flow_token: str | None = None
+    # Share of the traced flow weighted by how much of the case each token accounts
+    # for. This is the ordering key for the discovery section.
+    flow_weight: float | None = Field(default=None, ge=0.0, le=1.0)
     flow_by_token: list["MlFlowShare"] = Field(default_factory=list)
     drivers: list[MlRiskDriver] = Field(default_factory=list)
     evidence_tx_hashes: list[str] = Field(default_factory=list)
@@ -320,6 +323,10 @@ class MlRiskAssessment(BaseModel):
     ranking: list[MlWalletRisk] = Field(default_factory=list)
     wallets_scored: int = Field(default=0, ge=0)
     discovered_wallets: int = Field(default=0, ge=0)
+    # Discovered wallets are about flow, not risk, so they are not sorted as if they
+    # were candidates for the same list: the traced ranking stays risk-ordered and
+    # this one is ordered by share of the traced flow.
+    discovery_ranking: list[MlWalletRisk] = Field(default_factory=list)
     discovery_note: str | None = None
     note: str
 
