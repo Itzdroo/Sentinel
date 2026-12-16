@@ -31,7 +31,7 @@ sys.path.insert(0, str(ROOT))
 from app.services.ml.features import FEATURE_LABELS, FEATURE_NAMES, FEATURE_SCHEMA_VERSION  # noqa: E402
 from scripts.ml import metrics as M  # noqa: E402
 
-BUILD_DIR = Path("/tmp/sentinel-ml-build")
+BUILD_DIR = Path("/tmp/cupel-ml-build")
 MODEL_DIR = ROOT / "app" / "data" / "ml" / "models"
 DEPLOYED = ROOT / "app" / "data" / "ml" / "risk_model.json"
 VERSION = "0.2.0"
@@ -203,7 +203,7 @@ def main() -> None:
     sources = sorted({row["source"] for row in rows})
 
     artifact = {
-        "name": "sentinel-ml-risk",
+        "name": "cupel-ml-risk",
         "version": VERSION,
         "trained_at": date.today().isoformat(),
         "feature_schema_version": FEATURE_SCHEMA_VERSION,

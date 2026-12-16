@@ -243,7 +243,7 @@ class AnalysisMetadata(BaseModel):
     cache_status: Literal["disabled", "hit", "miss"] = "disabled"
     timeline_start_at: datetime | None = None
     timeline_end_at: datetime | None = None
-    feature_schema_version: str = "sentinel.transfer.v1"
+    feature_schema_version: str = "cupel.transfer.v1"
     feature_count: int = Field(default=0, ge=0)
     report_version: str = "1.1.0"
     warnings: list[str] = Field(default_factory=list)

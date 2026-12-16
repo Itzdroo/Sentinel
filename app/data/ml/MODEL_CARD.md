@@ -1,6 +1,6 @@
 # Risk model card
 
-Model `sentinel-ml-risk` version **0.2.0**, feature schema `sentinel.ml.v2`,
+Model `cupel-ml-risk` version **0.2.0**, feature schema `cupel.ml.v2`,
 trained 2026-12-15. The artifact that ships is `risk_model.json`; every version is kept
 under `models/` with its metrics in `models/manifest.json`.
 
@@ -133,7 +133,7 @@ belongs to Dhruv, not to a pipeline default.
   and log counts, which keeps them comparable, but a five-block case window is not a 100-transfer
   history. Before these scores are used to compare wallets across cases, the features need
   recomputing inside a short block window and the ranking re-checked there.
-- **No Sentinel case has ever been used for training.** There are no solved cases yet. When there
+- **No Cupel case has ever been used for training.** There are no solved cases yet. When there
   are, they get a separate evaluation, not a silent retrain.
 
 ## Retraining

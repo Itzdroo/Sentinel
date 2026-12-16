@@ -54,7 +54,7 @@ def _download(url: str, cache_dir: Path) -> bytes:
     cached = cache_dir / (hashlib.sha256(url.encode()).hexdigest()[:16] + ".bin")
     if cached.exists():
         return cached.read_bytes()
-    request = urllib.request.Request(url, headers={"user-agent": "sentinel-ml-pipeline/0.2"})
+    request = urllib.request.Request(url, headers={"user-agent": "cupel-ml-pipeline/0.2"})
     with urllib.request.urlopen(request, timeout=120) as response:
         payload = response.read()
     cached.write_bytes(payload)
@@ -174,4 +174,4 @@ def build(cache_dir: Path) -> dict[str, Path]:
 
 
 if __name__ == "__main__":
-    build(Path("/tmp/sentinel-ml-cache/raw"))
+    build(Path("/tmp/cupel-ml-cache/raw"))

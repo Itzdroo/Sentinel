@@ -16,7 +16,7 @@ import urllib.request
 from pathlib import Path
 
 BASE = "https://eth.blockscout.com/api/v2"
-USER_AGENT = "sentinel-ml-pipeline/0.2 (+https://github.com/Itzdroo/Sentinel)"
+USER_AGENT = "cupel-ml-pipeline/0.2 (+https://github.com/Itzdroo/cupel)"
 
 
 class BlockscoutError(RuntimeError):

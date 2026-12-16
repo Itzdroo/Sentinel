@@ -41,8 +41,8 @@ class StructuredJsonFormatter(logging.Formatter):
 def configure_structured_logging() -> None:
     root_logger = logging.getLogger()
     root_logger.setLevel(logging.INFO)
-    if not any(getattr(handler, "_sentinel_structured", False) for handler in root_logger.handlers):
+    if not any(getattr(handler, "_cupel_structured", False) for handler in root_logger.handlers):
         handler = logging.StreamHandler()
         handler.setFormatter(StructuredJsonFormatter())
-        handler._sentinel_structured = True
+        handler._cupel_structured = True
         root_logger.addHandler(handler)

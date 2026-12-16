@@ -52,7 +52,7 @@ writes one feature row per wallet.
 The label lists themselves are not committed: they are third-party data that
 changes under us, and one command regenerates them.
 
-**No Sentinel case has ever been used for training.** There are no solved cases
+**No Cupel case has ever been used for training.** There are no solved cases
 yet. When there are, they get a separate evaluation, not a silent retrain.
 
 ## Held-out evaluation and its limits

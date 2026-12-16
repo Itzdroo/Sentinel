@@ -34,8 +34,8 @@ from app.services.ml.features import build_profiles  # noqa: E402
 from scripts.ml.blockscout import BlockscoutClient, BlockscoutError  # noqa: E402
 
 LABEL_DIR = ROOT / "app" / "data" / "ml" / "labelled"
-BUILD_DIR = Path("/tmp/sentinel-ml-build")
-CACHE_DIR = Path("/tmp/sentinel-ml-cache")
+BUILD_DIR = Path("/tmp/cupel-ml-build")
+CACHE_DIR = Path("/tmp/cupel-ml-cache")
 SEED = 20261215
 MIN_TRANSFERS = 4
 MAX_PAGES = 2

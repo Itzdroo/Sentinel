@@ -1,6 +1,8 @@
-# Sentinel
+# Cupel
 
-Sentinel traces stolen crypto and tells an investigator where it went.
+Cupel traces stolen crypto and tells an investigator where it went.
+
+> The project was called Sentinel until 16 Dec 2026. The repository was renamed, GitHub redirects the old links, and the old demo address still runs until the new one is in place.
 
 Give it an Ethereum address and a block range. It pulls every token and NFT transfer in that window, draws the money flow, runs rule checks, ranks the wallets downstream of the theft, and writes a report that a cyber-crime cell, a lawyer or a compliance team can hand to someone else.
 
@@ -18,7 +20,7 @@ The **exit hop** is the first transfer out of the traced wallet that does not la
 
 ## Who it is for
 
-Small and mid-size investigators. A state cyber-crime cell taking a crypto complaint with no tooling. A lawyer or insolvency practitioner tracing funds for a client. A compliance desk at a small exchange. They cannot buy Chainalysis, TRM or Elliptic, and most of them cannot read a raw block explorer. Sentinel turns a block range into something they can act on, in plain language.
+Small and mid-size investigators. A state cyber-crime cell taking a crypto complaint with no tooling. A lawyer or insolvency practitioner tracing funds for a client. A compliance desk at a small exchange. They cannot buy Chainalysis, TRM or Elliptic, and most of them cannot read a raw block explorer. Cupel turns a block range into something they can act on, in plain language.
 
 ## What is free, what will be paid
 
@@ -73,8 +75,8 @@ The shipped model (`app/data/ml/risk_model.json`, version 0.2.0, trained 2026-12
 Python 3.10 or newer, and an RPC URL with `eth_getLogs` (an Alchemy, Infura or QuickNode endpoint).
 
 ```bash
-git clone https://github.com/Itzdroo/Sentinel.git
-cd Sentinel
+git clone https://github.com/Itzdroo/cupel.git
+cd cupel
 git checkout case-tools          # the branch the demo deploys from
 python -m venv .venv
 source .venv/bin/activate        # Windows: .\.venv\Scripts\Activate.ps1
@@ -145,7 +147,7 @@ A first request that produces everything, including the risk panel:
 
 Source-available under the **Business Source License 1.1** (see [`LICENSE`](LICENSE), and [`LICENSE-SUMMARY.md`](LICENSE-SUMMARY.md) for the short version).
 
-You can read the code, run it, change it and share it. You can run it in production to work the cases you or your organisation handle, including commercial and law-enforcement work. What you cannot do is offer Sentinel, or a product built mainly on it, to other people on a paid or hosted basis as an alternative to ours. That restriction ends on the change date, **2030-12-16**, when the licence converts to the Mozilla Public License 2.0.
+You can read the code, run it, change it and share it. You can run it in production to work the cases you or your organisation handle, including commercial and law-enforcement work. What you cannot do is offer Cupel, or a product built mainly on it, to other people on a paid or hosted basis as an alternative to ours. That restriction ends on the change date, **2030-12-16**, when the licence converts to the Mozilla Public License 2.0.
 
 The Business Source License is not an open source licence. It is source-available, and it becomes open source on the change date.
 

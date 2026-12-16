@@ -9,7 +9,7 @@ from app.models.schemas import AnomalyFinding, DecodedTransferEvent, HeuristicTh
 from app.services.heuristics import ForensicsHeuristicsEngine
 
 
-FEATURE_SCHEMA_VERSION = "sentinel.transfer.v1"
+FEATURE_SCHEMA_VERSION = "cupel.transfer.v1"
 
 
 @dataclass(frozen=True)
