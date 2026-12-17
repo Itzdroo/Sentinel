@@ -153,12 +153,12 @@ belongs to Dhruv, not to a pipeline default.
   and log counts, which keeps them comparable, but a five-block case window is not a 100-transfer
   history. Before these scores are used to compare wallets across cases, the features need
   recomputing inside a short block window and the ranking re-checked there.
-- **The held-out number cannot be regenerated from this repository today.** The label lists are
-  committed, but the rows behind the table are wallet histories fetched from Blockscout during the
-  build on 15 December, and they are not in the repo. Re-fetching returns whatever the explorer holds
-  now, so a rebuild draws a different sample and produces a different number rather than the same one.
-  Read 0.872 as this artifact measured once on that sample, not as a figure a reader can reproduce
-  step by step.
+- **The rows behind this table are not in the repository.** They were fetched from Blockscout during
+  the 15 December build into a temporary directory that no longer exists, so 0.872 is this artifact
+  measured once on that sample and cannot be recomputed from the repository. Every build from now on
+  is published under `app/data/ml/build/` and pinned by sha256 in `build-manifest.json`, together with
+  the label file hashes, the sampling seed and the row counts, so the next published number can be
+  regenerated offline by anyone holding the repo. This table predates that change.
 - **The external sets are budget-limited samples, not the whole lists.** On 17 December the label
   lists held 3,088 Etherscan hack-alert addresses and 123 OFAC-sanctioned ones; `scripts/ml/dataset.py`
   samples 150 and 200 of them and fetches histories inside a 90-second budget, keeping only wallets
