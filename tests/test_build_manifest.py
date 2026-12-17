@@ -54,3 +54,45 @@ def test_missing_label_file_is_skipped_not_fatal(tmp_path, monkeypatch) -> None:
     empty.mkdir()
     monkeypatch.setattr(dataset, "LABEL_DIR", empty)
     assert dataset.label_summary(["ofac_sanctions"]) == {}
+
+
+def test_publish_copies_rows_and_pins_them_by_hash(tmp_path) -> None:
+    build_dir = tmp_path / "build-out"
+    build_dir.mkdir()
+    rows = build_dir / "positives.jsonl"
+    rows.write_text(
+        json.dumps({"address": "0x1", "censored": False}) + "\n"
+        + json.dumps({"address": "0x2", "censored": True}) + "\n"
+    )
+    (build_dir / "external-ofac_sanctions.jsonl").write_text(
+        json.dumps({"address": "0x3", "censored": False}) + "\n"
+    )
+
+    target = tmp_path / "published"
+    manifest = tmp_path / "build-manifest.json"
+    manifest.write_text(json.dumps({"stages": {"positives": {"params": {"seed": 1}}}}))
+
+    result = dataset.publish_build(
+        build_dir=build_dir, target_dir=target, manifest_path=manifest
+    )
+
+    names = sorted(entry["file"] for entry in result["files"])
+    assert names == ["build/external-ofac_sanctions.jsonl", "build/positives.jsonl"]
+    assert (target / "positives.jsonl").read_bytes() == rows.read_bytes()
+    assert (target / "build-manifest.json").exists()
+
+    published = json.loads(manifest.read_text())
+    positives = next(entry for entry in published["published"] if entry["file"].endswith("positives.jsonl"))
+    assert positives["sha256"] == dataset._sha256(rows)
+    assert positives["rows"] == 2
+    assert positives["censored"] == 1
+    assert published["stages"]["positives"]["params"] == {"seed": 1}
+
+
+def test_publish_with_an_empty_build_dir_records_nothing(tmp_path) -> None:
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    result = dataset.publish_build(
+        build_dir=empty, target_dir=tmp_path / "out", manifest_path=tmp_path / "m.json"
+    )
+    assert result["files"] == []
