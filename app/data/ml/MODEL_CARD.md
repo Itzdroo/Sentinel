@@ -153,6 +153,12 @@ belongs to Dhruv, not to a pipeline default.
   and log counts, which keeps them comparable, but a five-block case window is not a 100-transfer
   history. Before these scores are used to compare wallets across cases, the features need
   recomputing inside a short block window and the ranking re-checked there.
+- **The external sets are budget-limited samples, not the whole lists.** On 17 December the label
+  lists held 3,088 Etherscan hack-alert addresses and 123 OFAC-sanctioned ones; `scripts/ml/dataset.py`
+  samples 150 and 200 of them and fetches histories inside a 90-second budget, keeping only wallets
+  whose history the page cap did not cut short. So the 78 and 61 wallets scored above are what the
+  budget allowed that day, not the size of either list, and a larger budget or a different seed
+  would move those rows.
 - **No Cupel case has ever been used for training.** There are no solved cases yet. When there
   are, they get a separate evaluation, not a silent retrain.
 
