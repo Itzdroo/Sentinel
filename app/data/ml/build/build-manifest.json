@@ -1,0 +1,139 @@
+{
+  "built_at": "2026-12-17T04:45:40+00:00",
+  "stages": {
+    "positives": {
+      "params": {
+        "seed": 20261215,
+        "wanted": 500,
+        "budget_seconds": 90.0,
+        "workers": 6,
+        "pause": 0.15,
+        "min_transfers": 4,
+        "max_pages": 2
+      },
+      "labels": {
+        "scamsniffer": {
+          "file": "labelled/scamsniffer.json",
+          "count": 4599,
+          "retrieved_at": "2026-12-17",
+          "sha256": "8f4878f330e34384e625eddbb493a2279558a5a2646b97451617fd791300ae11"
+        }
+      },
+      "outputs": [
+        {
+          "file": "positives.jsonl",
+          "rows": 152,
+          "censored": 37
+        }
+      ],
+      "recorded_at": "2026-12-17T04:43:36+00:00"
+    },
+    "negatives": {
+      "params": {
+        "seed": 20261215,
+        "wanted": 500,
+        "budget_seconds": 90.0,
+        "workers": 6,
+        "pause": 0.15,
+        "min_transfers": 4,
+        "max_pages": 2
+      },
+      "labels": {
+        "scamsniffer": {
+          "file": "labelled/scamsniffer.json",
+          "count": 4599,
+          "retrieved_at": "2026-12-17",
+          "sha256": "8f4878f330e34384e625eddbb493a2279558a5a2646b97451617fd791300ae11"
+        }
+      },
+      "outputs": [
+        {
+          "file": "negatives.jsonl",
+          "rows": 119,
+          "censored": 80
+        }
+      ],
+      "recorded_at": "2026-12-17T04:45:16+00:00"
+    },
+    "external": {
+      "params": {
+        "seed": 20261215,
+        "wanted": 320,
+        "budget_seconds": 100.0,
+        "workers": 6,
+        "pause": 0.15,
+        "min_transfers": 4,
+        "max_pages": 2,
+        "wanted_by_source": {
+          "etherscan_hack_alerts": 150,
+          "ofac_sanctions": 200
+        }
+      },
+      "labels": {
+        "etherscan_hack_alerts": {
+          "file": "labelled/etherscan_hack_alerts.json",
+          "count": 3088,
+          "retrieved_at": "2026-12-17",
+          "sha256": "64b18e1c10633a39215acc250497075214e6b8fe894de18e8cf09840b0966124"
+        },
+        "ofac_sanctions": {
+          "file": "labelled/ofac_sanctions.json",
+          "count": 123,
+          "retrieved_at": "2026-12-17",
+          "sha256": "2897f700681b2585d6aae9fc5d42a51ba03ffde62e5d86e47166b1f22e88104a"
+        }
+      },
+      "outputs": [
+        {
+          "file": "external-etherscan_hack_alerts.jsonl",
+          "rows": 140,
+          "censored": 72
+        },
+        {
+          "file": "external-ofac_sanctions.jsonl",
+          "rows": 95,
+          "censored": 34
+        }
+      ],
+      "recorded_at": "2026-12-17T04:45:40+00:00"
+    }
+  },
+  "published": [
+    {
+      "file": "build/external-etherscan_hack_alerts.jsonl",
+      "sha256": "015473a72090dae2d29677b2843b7319cc303bda34d6706ed11f0b3ace425754",
+      "bytes": 86233,
+      "rows": 140,
+      "censored": 72
+    },
+    {
+      "file": "build/external-ofac_sanctions.jsonl",
+      "sha256": "78f0194d0d1e9d9bcb94d0f61e1ec3ef0174d3dada419300676dc668f70f71e2",
+      "bytes": 57063,
+      "rows": 95,
+      "censored": 34
+    },
+    {
+      "file": "build/negatives-holders.jsonl",
+      "sha256": "3fe1f31ada3495ea3a6cbe83749469d1ad0192d050d41e96fa97c0b39be5ab26",
+      "bytes": 244772,
+      "rows": 409,
+      "censored": 224
+    },
+    {
+      "file": "build/negatives.jsonl",
+      "sha256": "e28f293c2ed1353a4846a189e62160088aa2b5e7f483a5eeb322ad24425f38c6",
+      "bytes": 71199,
+      "rows": 119,
+      "censored": 80
+    },
+    {
+      "file": "build/positives.jsonl",
+      "sha256": "004a51a007ff848e0aa5bad2926b6e5ec5c206780dfb7121dda4ddfa5c5316ed",
+      "bytes": 91132,
+      "rows": 152,
+      "censored": 37
+    }
+  ],
+  "published_at": "2026-12-17T04:47:24+00:00"
+}
