@@ -91,6 +91,7 @@ def wallet_row(
         "address": address.lower(),
         "label": label,
         "source": source,
+        "retrieved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "transfers": len(events),
         "censored": censored,
         "first_block": profile.first_block,
@@ -197,6 +198,51 @@ def write_manifest(
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
     manifest_path.write_text(json.dumps(payload, indent=2) + "\n")
     return manifest_path
+
+
+PUBLISHED = ROOT / "app" / "data" / "ml" / "build"
+
+
+def publish_build(
+    *,
+    build_dir: Path | None = None,
+    target_dir: Path | None = None,
+    manifest_path: Path | None = None,
+) -> dict:
+    """Copy the finished rows into the repository and pin them by sha256.
+
+    The rows are what a published metric was measured on. Leaving them in /tmp
+    means the number cannot be reproduced offline, so a build that is going to
+    back a claim gets published here and listed in the manifest by hash.
+    """
+
+    source_dir = build_dir or BUILD_DIR
+    target = target_dir or PUBLISHED
+    manifest_file = manifest_path or MANIFEST
+    target.mkdir(parents=True, exist_ok=True)
+
+    published = []
+    for path in sorted(source_dir.glob("*.jsonl")):
+        destination = target / path.name
+        destination.write_bytes(path.read_bytes())
+        summary = stage_summary(destination)
+        published.append(
+            {
+                "file": f"build/{path.name}",
+                "sha256": _sha256(destination),
+                "bytes": destination.stat().st_size,
+                "rows": summary["rows"],
+                "censored": summary["censored"],
+            }
+        )
+
+    manifest = json.loads(manifest_file.read_text()) if manifest_file.exists() else {}
+    manifest["published"] = published
+    manifest["published_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    manifest_file.parent.mkdir(parents=True, exist_ok=True)
+    manifest_file.write_text(json.dumps(manifest, indent=2) + "\n")
+    (target / "build-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    return {"files": published, "manifest": str(manifest_file)}
 
 
 def load_labels(name: str) -> dict:
@@ -395,12 +441,20 @@ def build_external(client: BlockscoutClient, budget: float) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--stage", choices=["positives", "negatives", "holders", "external"], required=True)
+    parser.add_argument(
+        "--stage",
+        choices=["positives", "negatives", "holders", "external", "publish"],
+        required=True,
+    )
     parser.add_argument("--wanted", type=int, default=320)
     parser.add_argument("--budget-seconds", type=float, default=90.0)
     parser.add_argument("--pause", type=float, default=0.25)
     parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args()
+
+    if args.stage == "publish":
+        print(json.dumps(publish_build(), indent=2))
+        return
 
     args_workers[0] = max(1, args.workers)
     client = BlockscoutClient(CACHE_DIR / "blockscout", pause=args.pause)
