@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import random
 import sys
 import time
@@ -35,7 +36,7 @@ from app.services.ml.features import build_profiles  # noqa: E402
 from scripts.ml.blockscout import BlockscoutClient, BlockscoutError  # noqa: E402
 
 LABEL_DIR = ROOT / "app" / "data" / "ml" / "labelled"
-BUILD_DIR = Path("/tmp/cupel-ml-build")
+BUILD_DIR = Path(os.environ.get("CUPEL_ML_BUILD", "/tmp/cupel-ml-build"))
 CACHE_DIR = Path("/tmp/cupel-ml-cache")
 SEED = 20261215
 MIN_TRANSFERS = 4
