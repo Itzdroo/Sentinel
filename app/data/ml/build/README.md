@@ -13,10 +13,13 @@ reviewer can trace any single wallet back to the source and the day it was fetch
 is public chain data: wallet addresses and the features computed from their transfer histories. No
 account data, no case data, nothing personal.
 
-Re-running the numbers does not need the network:
+Re-running the numbers needs no network and no copying. Point the scripts at these rows:
 
-    python scripts/ml/train.py            # reads /tmp/cupel-ml-build, so copy these files there first
-    python scripts/ml/evaluate.py --write-card
+    CUPEL_ML_BUILD=app/data/ml/build python scripts/ml/evaluate.py
+    CUPEL_ML_BUILD=app/data/ml/build python scripts/ml/diagnose.py
+    CUPEL_ML_BUILD=app/data/ml/build python scripts/ml/compare_models.py
+    CUPEL_ML_BUILD=app/data/ml/build python scripts/ml/train.py
 
-The copy step is deliberate: the scripts read the build directory, and the published rows are the
-pinned copy of what that directory held.
+On this 230-row build the shipped artifact scores 0.9498 ROC AUC on the held-out 68 rows
+(0.9593 PR AUC, precision at 25 of 1.00), and a refit on the same rows scores 0.9403. Those are the
+numbers to expect if the rows here are intact.
