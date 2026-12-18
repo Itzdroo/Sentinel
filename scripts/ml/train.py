@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -31,7 +32,10 @@ sys.path.insert(0, str(ROOT))
 from app.services.ml.features import FEATURE_LABELS, FEATURE_NAMES, FEATURE_SCHEMA_VERSION  # noqa: E402
 from scripts.ml import metrics as M  # noqa: E402
 
-BUILD_DIR = Path("/tmp/cupel-ml-build")
+# Where the dataset rows live. Point it at app/data/ml/build to score the
+# published rows instead of a fresh build, which needs no network:
+#     CUPEL_ML_BUILD=app/data/ml/build python scripts/ml/evaluate.py
+BUILD_DIR = Path(os.environ.get("CUPEL_ML_BUILD", "/tmp/cupel-ml-build"))
 MODEL_DIR = ROOT / "app" / "data" / "ml" / "models"
 DEPLOYED = ROOT / "app" / "data" / "ml" / "risk_model.json"
 VERSION = "0.2.0"
