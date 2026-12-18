@@ -96,3 +96,19 @@ def test_publish_with_an_empty_build_dir_records_nothing(tmp_path) -> None:
         build_dir=empty, target_dir=tmp_path / "out", manifest_path=tmp_path / "m.json"
     )
     assert result["files"] == []
+
+
+def test_build_dir_can_point_at_the_published_rows(tmp_path, monkeypatch) -> None:
+    """A clean clone must be able to score the published rows with no copy step."""
+
+    import importlib
+
+    from scripts.ml import train
+
+    monkeypatch.setenv("CUPEL_ML_BUILD", str(tmp_path))
+    try:
+        reloaded = importlib.reload(train)
+        assert reloaded.BUILD_DIR == tmp_path
+    finally:
+        monkeypatch.delenv("CUPEL_ML_BUILD", raising=False)
+        importlib.reload(train)
