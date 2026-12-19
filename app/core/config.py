@@ -71,6 +71,9 @@ class Settings(BaseModel):
     # already holds, 1,000 a page, and falls back to Blockscout per wallet. The
     # default keeps the source every published number was measured on.
     ml_history_provider: Literal["blockscout", "alchemy"] = Field(default="blockscout")
+    # Pages per direction when Alchemy is the provider. Its page is 1,000 rows
+    # against Blockscout's 50, so the two depths are not the same number.
+    ml_history_alchemy_pages: int = Field(default=2, ge=1, le=20)
     analytics_salt: str = Field(default="sentinel-demo-analytics")
 
     @classmethod
@@ -110,5 +113,6 @@ class Settings(BaseModel):
             ml_history_pages=int(os.getenv("ML_HISTORY_PAGES", "2")),
             ml_history_wallets=int(os.getenv("ML_HISTORY_WALLETS", "25")),
             ml_history_provider=os.getenv("ML_HISTORY_PROVIDER", "blockscout").lower(),
+            ml_history_alchemy_pages=int(os.getenv("ML_HISTORY_ALCHEMY_PAGES", "2")),
             analytics_salt=os.getenv("ANALYTICS_SALT", "sentinel-demo-analytics"),
         )

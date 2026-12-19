@@ -59,6 +59,7 @@ class FlowAnalyzer:
             alchemy_rpc_url=(
                 self.settings.ethereum_rpc_url if self.settings.ml_history_provider == "alchemy" else None
             ),
+            alchemy_pages=self.settings.ml_history_alchemy_pages,
         )
         self.report_builder = UseCaseReportBuilder()
         self.serializer = D3PayloadSerializer()

@@ -50,6 +50,9 @@ ALCHEMY_SOURCE = "alchemy:eth"
 BLOCKSCOUT_SOURCE = "blockscout:eth"
 ALCHEMY_PAGE_SIZE = 1000
 ALCHEMY_MAX_PAGE_SIZE = 1000
+# A page is 1,000 rows here against 50 on Blockscout, so the depth a deployment
+# wants is a different number per provider and the ceiling has to allow it.
+MAX_ALCHEMY_PAGES = 20
 ALCHEMY_TRANSFER_CATEGORY = ("erc20",)
 FETCH_ATTEMPTS = 4
 FETCH_BACKOFF_SECONDS = 0.4
@@ -114,38 +117,56 @@ class WalletHistoryCache:
         connection.execute("pragma journal_mode=wal")
         return connection
 
+    CREATE = """
+        create table if not exists wallet_history (
+            address text not null,
+            chain text not null,
+            provider text not null default '',
+            pages integer not null,
+            events_json text not null,
+            fetched_at integer not null,
+            source text not null default '',
+            status text not null default '',
+            primary key (address, chain, provider, pages)
+        )
+        """
+
     def _initialize(self) -> None:
         with self._connect() as connection:
-            connection.execute(
-                """
-                create table if not exists wallet_history (
-                    address text not null,
-                    chain text not null,
-                    pages integer not null,
-                    events_json text not null,
-                    fetched_at integer not null,
-                    source text not null default '',
-                    status text not null default '',
-                    primary key (address, chain, pages)
-                )
-                """
-            )
+            connection.execute(self.CREATE)
+            columns = {row[1] for row in connection.execute("pragma table_info(wallet_history)")}
             # A cache written before providers had a name keeps working: the
             # older rows are Blockscout rows, which is what they were.
-            columns = {row[1] for row in connection.execute("pragma table_info(wallet_history)")}
             if "source" not in columns:
                 connection.execute("alter table wallet_history add column source text not null default ''")
             if "status" not in columns:
                 connection.execute("alter table wallet_history add column status text not null default ''")
+            if "provider" not in columns:
+                # The provider is part of the key. Without it, flipping the
+                # provider would serve the other provider's cached history for
+                # the whole TTL and a comparison would measure one source twice.
+                connection.execute("alter table wallet_history rename to wallet_history_unkeyed")
+                connection.execute(self.CREATE)
+                connection.execute(
+                    "insert into wallet_history "
+                    "(address, chain, provider, pages, events_json, fetched_at, source, status) "
+                    "select address, chain, coalesce(nullif(source, ''), ?), pages, events_json, fetched_at, "
+                    "coalesce(nullif(source, ''), ?), coalesce(nullif(status, ''), ?) "
+                    "from wallet_history_unkeyed",
+                    (BLOCKSCOUT_SOURCE, BLOCKSCOUT_SOURCE, HISTORY_COMPLETE),
+                )
+                connection.execute("drop table wallet_history_unkeyed")
 
-    def get(self, address: str, chain: str, pages: int) -> tuple[list[dict], str, str] | None:
+    def get(
+        self, address: str, chain: str, pages: int, provider: str = BLOCKSCOUT_SOURCE
+    ) -> tuple[list[dict], str, str] | None:
         """``(events, source, status)``, or None when nothing usable is cached."""
 
         with self._connect() as connection:
             row = connection.execute(
                 "select events_json, fetched_at, source, status from wallet_history "
-                "where address = ? and chain = ? and pages = ?",
-                (address.lower(), chain, pages),
+                "where address = ? and chain = ? and provider = ? and pages = ?",
+                (address.lower(), chain, provider, pages),
             ).fetchone()
         if row is None:
             return None
@@ -162,12 +183,23 @@ class WalletHistoryCache:
         events: list[dict],
         source: str = BLOCKSCOUT_SOURCE,
         status: str = HISTORY_COMPLETE,
+        provider: str | None = None,
     ) -> None:
         with self._connect() as connection:
             connection.execute(
-                "insert or replace into wallet_history (address, chain, pages, events_json, fetched_at, source, status) "
-                "values (?, ?, ?, ?, ?, ?, ?)",
-                (address.lower(), chain, pages, json.dumps(events), int(time.time()), source, status),
+                "insert or replace into wallet_history "
+                "(address, chain, provider, pages, events_json, fetched_at, source, status) "
+                "values (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    address.lower(),
+                    chain,
+                    provider or source or BLOCKSCOUT_SOURCE,
+                    pages,
+                    json.dumps(events),
+                    int(time.time()),
+                    source,
+                    status,
+                ),
             )
 
     def count(self) -> int:
@@ -416,6 +448,7 @@ class WalletHistoryProvider:
         bases: dict[str, str] | None = None,
         alchemy_rpc_url: str | None = None,
         alchemy_fetcher=fetch_alchemy_history,
+        alchemy_pages: int | None = None,
         timeout: float = 20.0,
     ) -> None:
         self.cache = cache
@@ -425,6 +458,12 @@ class WalletHistoryProvider:
         self.alchemy_rpc_url = alchemy_rpc_url
         self.alchemy_fetcher = alchemy_fetcher
         self.timeout = timeout
+        # Alchemy's depth is its own number: a page there is 1,000 transfers
+        # against Blockscout's 50, so the depth Blockscout needs to reach a
+        # wallet's history is twenty times too shallow here.
+        if alchemy_pages is not None and not 1 <= alchemy_pages <= MAX_ALCHEMY_PAGES:
+            raise ValueError(f"alchemy pages must be between 1 and {MAX_ALCHEMY_PAGES}, got {alchemy_pages}")
+        self.alchemy_pages = alchemy_pages
 
     def supports(self, chain: str) -> bool:
         """Whether this deployment can read history for a chain at all."""
@@ -440,10 +479,15 @@ class WalletHistoryProvider:
 
         return chain.lower() == "ethereum" and "alchemy" in (self.alchemy_rpc_url or "").lower()
 
+    def alchemy_depth(self) -> int:
+        """Pages per direction when Alchemy is the one being asked."""
+
+        return self.alchemy_pages if self.alchemy_pages is not None else self.budget.pages
+
     def _fetch(self, address: str, chain_key: str) -> HistoryFetch:
         if self.alchemy_ready(chain_key):
             result = self.alchemy_fetcher(
-                address, self.budget.pages, rpc_url=self.alchemy_rpc_url, timeout=self.timeout
+                address, self.alchemy_depth(), rpc_url=self.alchemy_rpc_url, timeout=self.timeout
             )
             if result.status in (HISTORY_COMPLETE, HISTORY_PAGE_CAP):
                 return HistoryFetch(rows=result.rows, source=ALCHEMY_SOURCE, status=result.status)
@@ -458,11 +502,22 @@ class WalletHistoryProvider:
         if not self.supports(chain):
             return WalletHistory(events=[], source="", status=HISTORY_DISABLED)
         chain_key = chain.lower()
-        cached = self.cache.get(address, chain_key, self.budget.pages)
+        # Key the cache on the provider that was asked, not the one that
+        # answered: a wallet widened through the fallback is still a wallet the
+        # Alchemy path has read, and re-reading it would spend the same calls.
+        requested = ALCHEMY_SOURCE if self.alchemy_ready(chain_key) else BLOCKSCOUT_SOURCE
+        depth = self.alchemy_depth() if requested == ALCHEMY_SOURCE else self.budget.pages
+        cached = self.cache.get(address, chain_key, depth, requested)
         if cached is None:
             fetched = self._fetch(address, chain_key)
             self.cache.put(
-                address, chain_key, self.budget.pages, fetched.rows, fetched.source, fetched.status
+                address,
+                chain_key,
+                depth,
+                fetched.rows,
+                fetched.source,
+                fetched.status,
+                provider=requested,
             )
             rows, source, status = fetched.rows, fetched.source, fetched.status
         else:
