@@ -361,7 +361,8 @@ function renderMlRisk(ml) {
   const hopBox = document.querySelector("#ml-exit-hop");
   const list = document.querySelector("#ml-ranking");
   const note = document.querySelector("#ml-note");
-  if (!panel || !hopBox || !list || !note) return;
+  const caveat = document.querySelector("#ml-caveat");
+  if (!panel || !hopBox || !list || !note || !caveat) return;
 
   if (!ml) {
     panel.hidden = true;
@@ -389,8 +390,47 @@ function renderMlRisk(ml) {
     hopBox.append(empty);
   }
 
+  caveat.textContent = ml.window_only_note || "";
+  caveat.hidden = !ml.window_only_note;
+
   list.replaceChildren(...(ml.ranking || []).map(renderRankRow));
+  const recipients = ml.recipients || [];
+  if (recipients.length) {
+    const heading = document.createElement("li");
+    heading.className = "rank-heading";
+    heading.textContent = `${recipients.length} wallet(s) received and did nothing else, so they carry no score`;
+    list.append(heading, ...recipients.map(renderRecipientRow));
+  }
   note.textContent = `Ranking signal, not a probability. ${ml.note}`;
+}
+
+function renderRecipientRow(row) {
+  const item = document.createElement("li");
+  item.className = "rank-row rank-recipient";
+
+  const badge = document.createElement("span");
+  badge.className = "rank-index";
+  badge.textContent = "--";
+
+  const body = document.createElement("div");
+  body.className = "rank-body";
+  const address = document.createElement("code");
+  address.className = "rank-address";
+  address.textContent = shortAddress(row.address);
+  address.title = row.address;
+  const meta = document.createElement("span");
+  meta.className = "rank-meta";
+  const hops = row.hops_from_exit_hop
+    ? ` \u00b7 ${row.hops_from_exit_hop} hop${row.hops_from_exit_hop > 1 ? "s" : ""} from exit`
+    : "";
+  meta.textContent = `received ${formatAmount(row.amount)} ${row.token_symbol} at block ${row.block_number}${hops}`;
+  const why = document.createElement("span");
+  why.className = "rank-drivers";
+  why.textContent = "received only, not scored";
+  body.append(address, meta, why);
+
+  item.append(badge, body);
+  return item;
 }
 
 function renderRankRow(row) {

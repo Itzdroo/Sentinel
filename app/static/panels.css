@@ -878,3 +878,26 @@ html[data-theme="editorial"] .rank-row {
   color: var(--muted);
   opacity: 0.9;
 }
+
+.rank-heading {
+  margin: 0.6rem 0 0.25rem;
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted, #8a8f98);
+}
+
+.rank-recipient {
+  opacity: 0.85;
+}
+
+.rank-recipient .rank-index {
+  color: var(--muted, #8a8f98);
+}
+
+.ml-caveat {
+  margin: 0.5rem 0 0.35rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.35;
+}

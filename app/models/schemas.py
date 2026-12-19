@@ -338,6 +338,24 @@ class MlWalletRisk(BaseModel):
     explanation: str
 
 
+class MlRecipient(BaseModel):
+    """A wallet that only received inside the case window, so it carries no score.
+
+    Reported so the investigator still sees where the money went, without a
+    number that would read as a judgement about the wallet.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    address: str
+    received_from: str
+    amount: float = Field(ge=0)
+    token_symbol: str
+    block_number: int = Field(ge=0)
+    tx_hash: str
+    hops_from_exit_hop: int | None = Field(default=None, ge=1)
+
+
 class MlRiskAssessment(BaseModel):
     """Model ranking for one case, led by the structural exit hop."""
 
@@ -351,6 +369,8 @@ class MlRiskAssessment(BaseModel):
     decision_threshold: float = Field(ge=0.0, le=1.0)
     exit_hop: ExitHop | None = None
     ranking: list[MlWalletRisk] = Field(default_factory=list)
+    recipients: list[MlRecipient] = Field(default_factory=list)
+    window_only_note: str | None = None
     wallets_scored: int = Field(default=0, ge=0)
     note: str
 
