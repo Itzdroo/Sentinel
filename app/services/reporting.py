@@ -181,6 +181,145 @@ class UseCaseReportBuilder:
             graph.nodes[node]["tags"] = sorted(set(tags))
             graph.nodes[node]["risk_score"] = round(min(1.0, risk_score), 4)
 
+    # -- recommended actions ------------------------------------------------
+    # Actions are written from what the case actually holds. A fixed list tells
+    # an investigator to escalate findings that were never raised and to check
+    # touchpoints that do not exist, which reads as boilerplate on a thin case
+    # and, worse, implies work the case does not support.
+    def _incident_actions(
+        self,
+        *,
+        anomalies: list[AnomalyFinding],
+        exchange_roles: list[ProtocolRoleFinding],
+        bridge_roles: list[ProtocolRoleFinding],
+        ranked_candidates: list[RankedDispersalCandidate],
+        events: list[DecodedTransferEvent],
+    ) -> list[str]:
+        if not events:
+            return [
+                "No transfer was decoded for this window: check the address, the block range and the token filter before reporting anything.",
+            ]
+        high = [finding for finding in anomalies if finding.severity == "high"]
+        medium = [finding for finding in anomalies if finding.severity == "medium"]
+        actions: list[str] = []
+        if high:
+            actions.append(
+                f"Prioritise the {len(high)} high-severity path(s) for exchange or bridge notification."
+            )
+        elif medium:
+            actions.append(
+                f"No high-severity finding fired. Review the {len(medium)} medium-severity finding(s) before treating this window as clean."
+            )
+        elif anomalies:
+            actions.append(
+                f"Only {len(anomalies)} low-severity finding(s) fired. Widen the block range before treating this wallet as low risk."
+            )
+        else:
+            actions.append(
+                "No rule finding fired on this window. That is not evidence of ordinary behaviour: widen the block range before drawing a conclusion."
+            )
+        if exchange_roles:
+            actions.append(
+                f"Escalate the {len(exchange_roles)} exchange candidate wallet(s) that receive or send the suspicious chain, and draft the freeze request from that touchpoint."
+            )
+        else:
+            actions.append(
+                "No exchange candidate appeared in this window, so no freeze request can be drafted from it."
+            )
+        if bridge_roles:
+            actions.append(
+                f"Inspect the {len(bridge_roles)} bridge candidate wallet(s) for a cross-chain exit."
+            )
+        if ranked_candidates:
+            actions.append(
+                f"Start reading from the {len(ranked_candidates)} ranked dispersal candidate(s); the rule findings are the evidence, the ranking only orders them."
+            )
+        actions.append("Export the report payload before widening the block range.")
+        actions.append(
+            "Increase max depth only after confirming the root address and the initial dispersal path."
+        )
+        return actions
+
+    def _defi_actions(
+        self,
+        *,
+        defi_roles: list[ProtocolRoleFinding],
+        exchange_roles: list[ProtocolRoleFinding],
+        bridge_roles: list[ProtocolRoleFinding],
+        anomalies: list[AnomalyFinding],
+        events: list[DecodedTransferEvent],
+    ) -> list[str]:
+        if not events:
+            return [
+                "No transfer was decoded for this window: check the address, the block range and the token filter before auditing anything.",
+            ]
+        pools = [role for role in defi_roles if role.role == "liquidity_pool_candidate"]
+        routers = [role for role in defi_roles if role.role == "swap_router_candidate"]
+        actions: list[str] = []
+        if pools:
+            actions.append(
+                f"Review the {len(pools)} liquidity pool candidate(s) for abnormal reserve movement."
+            )
+        if routers:
+            actions.append(
+                f"Compare the {len(routers)} router candidate(s) against known protocol deployments before sign-off."
+            )
+        if not pools and not routers:
+            actions.append(
+                "No router or pool candidate met the structural test in this window. Widen the range before concluding the protocol behaved normally."
+            )
+        if exchange_roles:
+            actions.append(
+                f"Check the {len(exchange_roles)} exchange candidate wallet(s) for custodial entry or exit points."
+            )
+        if bridge_roles:
+            actions.append(
+                f"Escalate the {len(bridge_roles)} bridge candidate wallet(s) for cross-chain validation."
+            )
+        if anomalies:
+            actions.append(
+                f"Inspect the {len(anomalies)} anomaly finding(s) that overlap protocol candidates."
+            )
+        else:
+            actions.append(
+                "No anomaly finding overlapped a protocol candidate in this window."
+            )
+        return actions
+
+    def _compliance_actions(
+        self,
+        *,
+        anomalies: list[AnomalyFinding],
+        exchange_roles: list[ProtocolRoleFinding],
+        bridge_roles: list[ProtocolRoleFinding],
+        events: list[DecodedTransferEvent],
+    ) -> list[str]:
+        if not events:
+            return [
+                "No transfer was decoded for this window: check the address, the block range and the token filter before filing anything.",
+            ]
+        actions = [
+            "Attach the exported JSON report to the case file with the RPC provider and block range.",
+            "Preserve transaction hashes and graph payload as reproducible evidence references.",
+        ]
+        if anomalies:
+            actions.append(
+                f"Review the {len(anomalies)} heuristic finding(s) before relying on the report for a regulatory submission."
+            )
+        else:
+            actions.append(
+                "No heuristic finding fired on this window; record that the evidence set is transfer records only."
+            )
+        if exchange_roles:
+            actions.append(
+                f"Flag the {len(exchange_roles)} exchange candidate wallet(s) as compliance touchpoints in the case notes."
+            )
+        if bridge_roles:
+            actions.append(
+                f"Flag the {len(bridge_roles)} bridge candidate wallet(s) as cross-chain compliance touchpoints."
+            )
+        return actions
+
     def _defi_audit_report(
         self,
         graph: nx.DiGraph,
@@ -215,13 +354,13 @@ class UseCaseReportBuilder:
                 "graph_density": round(nx.density(graph), 6) if graph.number_of_nodes() > 1 else 0.0,
             },
             highlights=highlights,
-            recommended_actions=[
-                "Review high-confidence liquidity pool candidates for abnormal reserve movement.",
-                "Compare router candidates against known protocol deployments before audit sign-off.",
-                "Check exchange candidate wallets for custodial entry or exit points.",
-                "Escalate bridge candidate wallets for cross-chain validation.",
-                "Inspect anomaly paths that pass through protocol candidates.",
-            ],
+            recommended_actions=self._defi_actions(
+                defi_roles=defi_roles,
+                exchange_roles=exchange_roles,
+                bridge_roles=bridge_roles,
+                anomalies=anomalies,
+                events=events,
+            ),
             protocol_roles=defi_roles + exchange_roles + bridge_roles,
         )
 
@@ -269,13 +408,13 @@ class UseCaseReportBuilder:
                 "last_block": max(blocks) if blocks else None,
             },
             highlights=highlights,
-            recommended_actions=[
-                "Prioritize high-severity peeling and fan-out paths for exchange or bridge notifications.",
-                "Escalate any exchange candidate wallet that receives or sends the suspicious chain.",
-                "Inspect bridge candidate wallets for cross-chain exit points.",
-                "Export the report payload before widening the block range.",
-                "Increase max depth only after confirming the root address and initial dispersal path.",
-            ],
+            recommended_actions=self._incident_actions(
+                anomalies=anomalies,
+                exchange_roles=exchange_roles,
+                bridge_roles=bridge_roles,
+                ranked_candidates=ranked_candidates,
+                events=events,
+            ),
             protocol_roles=dispersal_roles + exchange_roles + bridge_roles,
             ranked_dispersal_candidates=ranked_candidates,
             report_version="1.1.0",
@@ -317,13 +456,12 @@ class UseCaseReportBuilder:
                 "graph_link_count": graph.number_of_edges(),
             },
             highlights=highlights,
-            recommended_actions=[
-                "Attach the exported JSON report to the case file with the RPC provider and block range.",
-                "Review warnings before relying on the report for regulatory submission.",
-                "Flag exchange candidate wallets as compliance touchpoints in the case notes.",
-                "Flag bridge candidate wallets as cross-chain compliance touchpoints.",
-                "Preserve transaction hashes and graph payload as reproducible evidence references.",
-            ],
+            recommended_actions=self._compliance_actions(
+                anomalies=anomalies,
+                exchange_roles=exchange_roles,
+                bridge_roles=bridge_roles,
+                events=events,
+            ),
             protocol_roles=roles,
         )
 
