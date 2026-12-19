@@ -45,6 +45,13 @@ class Settings(BaseModel):
     # USDT transfers and a thousand rows of airdropped spam tokens. Off by
     # default so a trace still sees every token unless the operator asks.
     tron_contract_filter: str | None = None
+    # Opening-balance derivation is opt-in. It is expensive: on TRON the past
+    # balance has to be derived from a live read plus every transfer since the
+    # case block, which is a page-through per wallet, and on a wide window that
+    # is minutes of enforced waiting. Nothing in the product reads the number -
+    # no rule, no score, no page element - so the default is off and the
+    # conservation block reports not_available instead.
+    balance_lookup_enabled: bool = Field(default=False)
     # How many wallets may get a balance-at-window-start lookup in one trace.
     tron_balance_lookup_limit: int = Field(default=40, ge=0, le=500)
     tron_calls_per_second: int = Field(default=5, ge=1, le=50)
@@ -84,6 +91,7 @@ class Settings(BaseModel):
             tron_max_pages_per_address=int(os.getenv("TRON_MAX_PAGES_PER_ADDRESS", "25")),
             tron_max_trace_addresses=int(os.getenv("TRON_MAX_TRACE_ADDRESSES", "30")),
             tron_contract_filter=os.getenv("TRON_CONTRACT_FILTER") or None,
+            balance_lookup_enabled=os.getenv("BALANCE_LOOKUP_ENABLED", "false").lower() in {"1", "true", "yes", "on"},
             tron_balance_lookup_limit=int(os.getenv("TRON_BALANCE_LOOKUP_LIMIT", "40")),
             tron_calls_per_second=int(os.getenv("TRON_CALLS_PER_SECOND", "5")),
             tron_credits_per_second=int(os.getenv("TRON_CREDITS_PER_SECOND", "300")),
