@@ -102,7 +102,7 @@ Python 3.10 or newer, and an RPC URL with `eth_getLogs` (an Alchemy, Infura or Q
 ```bash
 git clone https://github.com/Itzdroo/cupel.git
 cd cupel
-git checkout case-tools          # the branch the demo deploys from
+git checkout main                # the trunk the demo deploys from
 python -m venv .venv
 source .venv/bin/activate        # Windows: .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
@@ -165,7 +165,7 @@ A first request on TRON, which needs no RPC key at all:
 
 ## Run it on the demo
 
-<https://cupel.onrender.com/> is the `case-tools` branch, deployed by Render on every push to that branch.
+<https://cupel.onrender.com/> runs `main`, deployed by Render on every push to it.
 
 - Free tier: the instance sleeps when nobody is using it. The first load can take a minute, and a request may time out while it wakes.
 - The demo banner on the page is not decoration: the instance is shared, analyses are not private, and stored data can be wiped.

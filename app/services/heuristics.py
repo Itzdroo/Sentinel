@@ -395,12 +395,18 @@ class ForensicsHeuristicsEngine:
     ) -> list[AnomalyFinding]:
         thresholds = thresholds or HeuristicThresholds()
         grouped: dict[tuple[str, int], list[DecodedTransferEvent]] = defaultdict(list)
+        # What arrived at each wallet in each block, accumulated once. Asking the
+        # whole event list this question per batch made the rule quadratic: on
+        # 8,000 transfers it spent 3.2s where every other detector spent under
+        # 15ms, and it did so before the batch-size guard had ruled anything out.
+        inflow: dict[tuple[str, int], float] = defaultdict(float)
         for event in events:
             grouped[(event.from_address.lower(), event.block_number)].append(event)
+            inflow[(event.to_address.lower(), event.block_number)] += event.amount
 
         findings: list[AnomalyFinding] = []
         for (address, block_number), batch in grouped.items():
-            total_in = sum(event.amount for event in events if event.to_address.lower() == address and event.block_number == block_number)
+            total_in = inflow.get((address, block_number), 0.0)
             total_out = sum(event.amount for event in batch)
             counterparties = {event.to_address.lower() for event in batch}
             if len(batch) >= thresholds.flash_loan_min_batch and total_in > 0 and total_out > 0:

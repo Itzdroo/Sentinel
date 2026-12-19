@@ -77,6 +77,11 @@ class FeatureStore:
         counterparties: dict[tuple[str, str, str], set[str]] = defaultdict(set)
         block_in: dict[tuple[str, str, str, int], float] = defaultdict(float)
         block_out: dict[tuple[str, str, str, int], float] = defaultdict(float)
+        # The blocks each wallet/token pair touched, collected as the events are
+        # read. The same answer used to be derived per wallet by scanning every
+        # block key in the case, which is wallets x blocks and was the slowest
+        # thing in a large trace; collecting it here is one pass.
+        blocks_touched: dict[tuple[str, str, str], set[int]] = defaultdict(set)
         display_wallet: dict[str, str] = {}
         display_contract: dict[str, str] = {}
 
@@ -99,6 +104,8 @@ class FeatureStore:
             counterparties[recipient_key].add(sender)
             block_out[(*sender_key, event.block_number)] += event.amount
             block_in[(*recipient_key, event.block_number)] += event.amount
+            blocks_touched[sender_key].add(event.block_number)
+            blocks_touched[recipient_key].add(event.block_number)
 
         vectors: list[WalletFeatureVector] = []
         for address, contract, token in sorted(wallet_events):
@@ -106,11 +113,7 @@ class FeatureStore:
             wallet_activity = wallet_events[feature_key]
             total_in = incoming[feature_key]
             total_out = outgoing[feature_key]
-            block_numbers = {
-                block
-                for wallet, contract_address, symbol, block in block_in.keys() | block_out.keys()
-                if (wallet, contract_address, symbol) == feature_key
-            }
+            block_numbers = blocks_touched[feature_key]
             ratios = [
                 min(block_in[(*feature_key, block)], block_out[(*feature_key, block)])
                 / max(block_in[(*feature_key, block)], block_out[(*feature_key, block)])
