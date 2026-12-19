@@ -183,6 +183,12 @@ class FlowAnalyzer:
             history_provider=self.wallet_history,
             discovery=self.discovery,
         )
+        if payload.ml_risk is not None and request.chain != "ethereum":
+            chain_name = get_chain_config(request.chain).display_name
+            payload.ml_risk.chain_caveat = (
+                f"This model is fitted on Ethereum transfer behaviour. On {chain_name} the score ranks the "
+                "wallets in this case against each other; it is not a calibrated probability of fraud."
+            )
         if payload.ml_risk and payload.ml_risk.exit_hop:
             hop = payload.ml_risk.exit_hop
             stamp = next(
