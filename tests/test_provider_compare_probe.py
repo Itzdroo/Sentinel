@@ -85,3 +85,19 @@ def test_a_failing_pass_reports_the_exit_code_and_stops(monkeypatch, tmp_path: P
     assert "stopped=exit_4" in text
     assert "key123" not in text
     assert "<url>" in text
+
+def test_indented_report_lines_survive(monkeypatch, tmp_path: Path, caplog):
+    script = tmp_path / "reporting_compare.py"
+    script.write_text(
+        "import json\n"
+        "print(json.dumps({'wallets': 58, 'precision_at_25': {'alchemy': 0.88}}, indent=2))\n"
+    )
+    monkeypatch.setattr(probe, "SCRIPT", script)
+    monkeypatch.delenv("PROVIDER_COMPARE_LIMIT", raising=False)
+
+    with caplog.at_level(logging.INFO, logger=probe.__name__):
+        probe.run_compare()
+
+    text = caplog.text
+    assert '"wallets": 58' in text
+    assert '"precision_at_25"' in text
