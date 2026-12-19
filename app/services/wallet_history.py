@@ -31,7 +31,13 @@ from pathlib import Path
 
 from app.models.schemas import DecodedTransferEvent
 
-BLOCKSCOUT_BASE = "https://eth.blockscout.com/api/v2"
+# One Blockscout endpoint per chain, and only the chains that have one. The
+# provider refuses a chain it has no endpoint for rather than reading another
+# chain's history for the same address.
+BLOCKSCOUT_BASES: dict[str, str] = {
+    "ethereum": "https://eth.blockscout.com/api/v2",
+}
+BLOCKSCOUT_BASE = BLOCKSCOUT_BASES["ethereum"]
 DEFAULT_HISTORY_TTL_SECONDS = 24 * 3600
 DEFAULT_HISTORY_PAGES = 2
 MAX_HISTORY_PAGES = 10
@@ -107,14 +113,16 @@ class WalletHistoryCache:
             return int(connection.execute("select count(*) from wallet_history").fetchone()[0])
 
 
-def fetch_evm_history(address: str, pages: int, *, timeout: float = 20.0) -> list[dict]:
+def fetch_evm_history(
+    address: str, pages: int, *, timeout: float = 20.0, base_url: str = BLOCKSCOUT_BASE
+) -> list[dict]:
     """ERC-20 transfers for one address, newest first, up to ``pages`` pages."""
 
     items: list[dict] = []
     params: dict | None = {"type": "ERC-20"}
     for _ in range(pages):
         query = "&".join(f"{key}={value}" for key, value in (params or {}).items())
-        url = f"{BLOCKSCOUT_BASE}/addresses/{address}/token-transfers" + (f"?{query}" if query else "")
+        url = f"{base_url}/addresses/{address}/token-transfers" + (f"?{query}" if query else "")
         request = urllib.request.Request(
             url, headers={"accept": "application/json", "user-agent": "cupel-wallet-history/1"}
         )
@@ -172,18 +180,26 @@ class WalletHistoryProvider:
         *,
         budget: HistoryBudget | None = None,
         fetcher=fetch_evm_history,
+        bases: dict[str, str] | None = None,
     ) -> None:
         self.cache = cache
         self.budget = budget or HistoryBudget()
         self.fetcher = fetcher
+        self.bases = dict(bases if bases is not None else BLOCKSCOUT_BASES)
+
+    def supports(self, chain: str) -> bool:
+        """Whether this deployment can read history for a chain at all."""
+
+        return self.budget.enabled and chain.lower() in self.bases
 
     def history(self, address: str, chain: str = "ethereum") -> list[DecodedTransferEvent]:
-        if not self.budget.enabled:
+        if not self.supports(chain):
             return []
-        cached = self.cache.get(address, chain, self.budget.pages)
+        chain_key = chain.lower()
+        cached = self.cache.get(address, chain_key, self.budget.pages)
         if cached is None:
-            cached = self.fetcher(address, self.budget.pages)
-            self.cache.put(address, chain, self.budget.pages, cached)
+            cached = self.fetcher(address, self.budget.pages, base_url=self.bases[chain_key])
+            self.cache.put(address, chain_key, self.budget.pages, cached)
         events = [event for event in (to_event(item) for item in cached) if event is not None]
         return events
 

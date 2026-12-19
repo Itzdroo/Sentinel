@@ -7,3 +7,5 @@ __pycache__/
 .ruff_cache/
 node_modules/
 .env
+app/data/ml/labelled/*.json
+app/data/ml/serving_view.json

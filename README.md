@@ -132,6 +132,7 @@ Settings are environment variables, read at startup:
 | `TRON_CALLS_PER_SECOND` | `5` | Client-side ceiling on TRON API calls |
 | `MAX_BLOCK_RANGE` | `5` | Hard cap on blocks per request |
 | `ML_HISTORY_PAGES` | `2` | Pages of each ranked wallet's history fetched for scoring; `0` disables widening |
+| `ML_HISTORY_WALLETS` | `25` | Most wallets widened per case, chosen by their case-window score; `0` disables widening |
 | `BLOCK_CHUNK_SIZE` | `5000` | Log query size; large ranges split and retry automatically |
 | `MAX_TOTAL_LOGS` | `20000` | Ceiling on decoded logs per request |
 | `CACHE_ENABLED`, `CACHE_TTL_SECONDS` | `true`, `900` | SQLite result cache |
