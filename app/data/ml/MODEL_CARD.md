@@ -61,6 +61,15 @@ matched down to 135 so their activity spread matches the scam class.
 | Brier | 0.140 |
 
 Cross-validated ROC AUC on the training half while choosing features and L2: 0.944.
+**Precision at the top, which is what a reader actually uses.** A detective reads the first few
+wallets, not the whole ranking. On the published 230-row build the shipped artifact puts scam wallets
+in all of the top five and all of the top ten of its held-out 68: precision at 5 and at 10 are both
+1.00, precision at 25 is 1.00. Read that against the class balance before quoting it. That holdout is
+half scam and half ordinary, so a top five drawn at random would still be about half scam, while a
+real case is overwhelmingly ordinary wallets and the same ordering would put far fewer scam wallets
+in a reader's first five. The figure says the ordering is right; it does not say a detective's first
+five are all scams in a real case.
+
 Bands: **high** at score >= 0.948, **medium** at score >= 0.856.
 
 **The activity control is the point.** `scripts/ml/diagnose.py` scores the transfer count on its own
@@ -165,6 +174,11 @@ belongs to Dhruv, not to a pipeline default.
   whose history the page cap did not cut short. So the 78 and 61 wallets scored above are what the
   budget allowed that day, not the size of either list, and a larger budget or a different seed
   would move those rows.
+- **The model is fitted on Ethereum behaviour only.** On any other chain the score still ranks the
+  wallets in a case against each other, but it is not a calibrated probability of fraud: the features
+  were built from Ethereum transfer behaviour and have not been re-fitted or re-standardised for
+  another chain. The API response carries this as `chain_caveat` on every non-Ethereum case, so a
+  consumer of the score cannot miss it.
 - **No Cupel case has ever been used for training.** There are no solved cases yet. When there
   are, they get a separate evaluation, not a silent retrain.
 
