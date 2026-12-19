@@ -15,6 +15,7 @@ RUN python -m pip install --no-cache-dir --upgrade pip \
     && chown analyzer:analyzer /app/data
 
 COPY --chown=analyzer:analyzer app ./app
+COPY --chown=analyzer:analyzer scripts ./scripts
 
 USER analyzer
 EXPOSE 8000
