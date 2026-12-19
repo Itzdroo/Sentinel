@@ -135,10 +135,14 @@ def test_engine_scores_the_widened_profile_when_history_is_available() -> None:
     )
     assert widened is not None
 
+    # Without history the leaf is a bare receipt, so it is listed but not scored.
+    # Fetching its history is exactly what turns it into a ranked wallet.
     before = {row.address: row for row in narrow.ranking}
+    assert LEAF.lower() not in before
+    assert LEAF.lower() in {row.address for row in narrow.recipients}
     after = {row.address: row for row in widened.ranking}
-    assert LEAF.lower() in before and LEAF.lower() in after
-    assert after[LEAF.lower()].score != before[LEAF.lower()].score
+    assert LEAF.lower() in after
+    assert LEAF.lower() not in {row.address for row in widened.recipients}
 
 
 def test_engine_asks_for_history_only_for_wallets_it_can_rank() -> None:
@@ -234,7 +238,11 @@ def test_engine_marks_the_note_when_the_case_chain_cannot_be_widened() -> None:
     )
     assert assessment is not None
     assert provider.asked == [], "an unsupported chain must not be fetched at all"
-    assert "available on Ethereum only" in assessment.note
+    # The caveat belongs above the ranking, not at the end of the note: it says the
+    # numbers under it mean less than they look, so it has to be read before them.
+    assert assessment.window_only_note is not None
+    assert "available on Ethereum only" in assessment.window_only_note
+    assert "available on Ethereum only" not in assessment.note
 
 
 def test_engine_spends_the_widening_budget_on_the_wallets_it_would_rank() -> None:
