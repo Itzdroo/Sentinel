@@ -13,11 +13,13 @@ Where the two chains genuinely differ, and what is done about it:
   transfers for one account, which is exactly the query the tracer needs, and
   it returns both directions in one call. Rows of type ``Approval`` are dropped.
 * **No block number on those rows.** They carry ``block_timestamp`` only. TRON
-  timestamps sit on a fixed 3-second slot grid, so the block number is
-  ``timestamp_ms / 3000 - offset`` with the offset read from the head block at
-  run time. The grid is checked against ``getblockbynum`` on first use; if it
-  ever fails to hold, the client falls back to a binary search over blocks
-  instead of guessing.
+  timestamps sit on a 3-second slot grid, but the grid drifts: a slot whose
+  witness misses its turn is skipped, so the offset at the head is not the
+  offset at a height far below it (88 slots, 264 s, at block 88,719,778 on
+  2026-12-19). A block range is therefore mapped to timestamps through the
+  headers of its two ends, and a row's block number is derived with the offset
+  measured at those ends. The head grid survives only as a fallback for
+  numbering rows when a header lookup fails.
 * **No log index.** Two transfers can share a block, so a stable synthetic
   index is derived from the transfer's own contents. That keeps the pipeline's
   ``(tx_hash, log_index)`` de-duplication working when the same transfer comes
@@ -103,6 +105,7 @@ class TronClient:
         self._session = session or requests.Session()
         self._limiter = CallsPerSecondLimiter(settings.tron_calls_per_second)
         self._timestamp_cache: dict[int, int] = {}
+        self._block_ms_cache: dict[int, int] = {}
         self._token_cache: dict[str, TokenMetadata] = {}
         self._slot_offset: int | None = None
         self._grid_checked = False
@@ -236,12 +239,35 @@ class TronClient:
         return self._search_block_for_timestamp(timestamp_ms)
 
     def timestamp_for_block(self, block_number: int) -> int:
-        """Milliseconds for a block, using the grid when it holds."""
+        """Milliseconds for a block, read from that block's own header.
 
+        The slot grid is anchored at the head block, and it drifts: TRON skips
+        a slot whenever the scheduled witness misses its turn, so the offset at
+        a height well below the head is not the offset at the head. On mainnet
+        on 2026-12-19 the offset at block 88,719,778 was 88 slots (264 s) away
+        from the head's, and the spot-check a thousand blocks back agreed with
+        the head. Mapping a block through the head grid therefore asked TronGrid
+        for a window minutes away from the one requested, and a narrow window
+        came back empty with the transfer it wanted sitting inside it.
+
+        The block header is the source of truth here; the grid stays only as a
+        fallback for when the header lookup itself fails.
+        """
+
+        cached = self._block_ms_cache.get(block_number)
+        if cached is not None:
+            return cached
+        try:
+            timestamp = int(self._block_by_number(block_number).get("timestamp", 0))
+        except RpcQueryError:
+            timestamp = 0
+        if timestamp > 0:
+            self._block_ms_cache[block_number] = timestamp
+            return timestamp
         offset = self._slot_offset_for()
-        if offset is not None:
-            return (block_number + offset) * SLOT_MS
-        return int(self._block_by_number(block_number).get("timestamp", 0))
+        if offset is None:
+            raise RpcQueryError("TRON block lookup failed", details={"block": block_number})
+        return (block_number + offset) * SLOT_MS
 
     def _slot_offset_for(self) -> int | None:
         if self._grid_checked:
@@ -284,15 +310,55 @@ class TronClient:
         min_timestamp = self.timestamp_for_block(from_block)
         max_timestamp = self.timestamp_for_block(to_block)
         rows = self._fetch_trc20(address, min_timestamp, max_timestamp)
+        offsets = self._window_offsets(from_block, min_timestamp, to_block, max_timestamp)
         logs: list[dict[str, Any]] = []
         for row in rows:
-            block_number = self.block_from_timestamp(int(row["block_timestamp"]))
-            if block_number < from_block or block_number > to_block:
+            timestamp = int(row["block_timestamp"])
+            # TronGrid filters on the timestamps that were asked for; this is
+            # repeated so a server that ignores one of the bounds cannot slip a
+            # transfer from outside the window into the trace. The bounds are
+            # the block headers' own timestamps, so a transfer in the window
+            # cannot be dropped by a grid that has drifted.
+            if timestamp < min_timestamp or timestamp > max_timestamp:
                 continue
+            block_number = self._block_in_window(timestamp, min_timestamp, max_timestamp, offsets)
             log = self._row_to_log(row, block_number)
             if log is not None:
                 logs.append(log)
         return logs
+
+    @staticmethod
+    def _window_offsets(
+        from_block: int, min_timestamp: int, to_block: int, max_timestamp: int
+    ) -> tuple[int | None, int | None]:
+        """Slot offset measured at each end of the window, when both sit on the grid."""
+
+        if min_timestamp % SLOT_MS or max_timestamp % SLOT_MS:
+            return None, None
+        return min_timestamp // SLOT_MS - from_block, max_timestamp // SLOT_MS - to_block
+
+    def _block_in_window(
+        self,
+        timestamp: int,
+        min_timestamp: int,
+        max_timestamp: int,
+        offsets: tuple[int | None, int | None],
+    ) -> int:
+        """Block number for a transfer timestamp, anchored on the window's own ends.
+
+        Transfers carry a timestamp, not a block number. Anchoring the offset at
+        the window's start keeps that exact there; interpolating between the two
+        ends follows the drift across the window, so a transfer near the far end
+        is not numbered with the offset the chain had hours earlier.
+        """
+
+        offset_from, offset_to = offsets
+        if offset_from is None or offset_to is None:
+            return self.block_from_timestamp(timestamp)
+        if max_timestamp <= min_timestamp:
+            return int(round(timestamp / SLOT_MS)) - offset_from
+        drift = (offset_to - offset_from) * (timestamp - min_timestamp) / (max_timestamp - min_timestamp)
+        return int(round(timestamp / SLOT_MS - offset_from - drift))
 
     def take_warnings(self) -> list[str]:
         """Warnings collected during a trace, handed to the caller once."""
