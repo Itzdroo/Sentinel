@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Literal
 
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
@@ -65,6 +66,11 @@ class Settings(BaseModel):
     analytics_db_path: Path = Field(default=APP_DIR.parent / "data" / "analytics.sqlite3")
     ml_history_pages: int = Field(default=2, ge=0, le=10)
     ml_history_wallets: int = Field(default=25, ge=0, le=200)
+    # Which provider widens a wallet's history. "blockscout" reads the public
+    # endpoint, 50 transfers a page. "alchemy" reads through the RPC URL the app
+    # already holds, 1,000 a page, and falls back to Blockscout per wallet. The
+    # default keeps the source every published number was measured on.
+    ml_history_provider: Literal["blockscout", "alchemy"] = Field(default="blockscout")
     analytics_salt: str = Field(default="sentinel-demo-analytics")
 
     @classmethod
@@ -103,5 +109,6 @@ class Settings(BaseModel):
             analytics_db_path=Path(os.getenv("ANALYTICS_DB_PATH", str(APP_DIR.parent / "data" / "analytics.sqlite3"))),
             ml_history_pages=int(os.getenv("ML_HISTORY_PAGES", "2")),
             ml_history_wallets=int(os.getenv("ML_HISTORY_WALLETS", "25")),
+            ml_history_provider=os.getenv("ML_HISTORY_PROVIDER", "blockscout").lower(),
             analytics_salt=os.getenv("ANALYTICS_SALT", "sentinel-demo-analytics"),
         )

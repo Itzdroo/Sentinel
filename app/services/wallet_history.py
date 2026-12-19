@@ -42,6 +42,24 @@ DEFAULT_HISTORY_TTL_SECONDS = 24 * 3600
 DEFAULT_HISTORY_PAGES = 2
 MAX_HISTORY_PAGES = 10
 
+# Alchemy reads history through the same JSON-RPC URL the app already holds, so
+# a deployment that traces through Alchemy can widen through it too. Each row
+# records which provider produced it, because a case widened through both is a
+# mixed set and has to say so.
+ALCHEMY_SOURCE = "alchemy:eth"
+BLOCKSCOUT_SOURCE = "blockscout:eth"
+ALCHEMY_PAGE_SIZE = 1000
+ALCHEMY_MAX_PAGE_SIZE = 1000
+ALCHEMY_TRANSFER_CATEGORY = ("erc20",)
+FETCH_ATTEMPTS = 4
+FETCH_BACKOFF_SECONDS = 0.4
+RATE_LIMIT_CODES = frozenset({-32005, 429})
+HISTORY_COMPLETE = "complete"
+HISTORY_PAGE_CAP = "page_cap"
+HISTORY_RATE_LIMITED = "rate_limited"
+HISTORY_READ_ERROR = "read_error"
+HISTORY_DISABLED = "disabled"
+
 
 @dataclass(frozen=True)
 class HistoryBudget:
@@ -56,6 +74,30 @@ class HistoryBudget:
     @property
     def enabled(self) -> bool:
         return self.pages > 0
+
+
+@dataclass(frozen=True)
+class HistoryFetch:
+    """What one provider returned, which provider it was, and how it ended."""
+
+    rows: list[dict]
+    source: str = ""
+    status: str = HISTORY_COMPLETE
+
+
+@dataclass(frozen=True)
+class WalletHistory:
+    """A wallet's widened history, with the provider that produced it.
+
+    ``source`` names the provider that actually answered, so a wallet Alchemy
+    could not read is marked as a Blockscout wallet rather than passed off as an
+    Alchemy one. ``status`` says why a fetch ended early: the page budget ran
+    out, the provider rate-limited, or the read failed.
+    """
+
+    events: list[DecodedTransferEvent]
+    source: str = ""
+    status: str = HISTORY_COMPLETE
 
 
 class WalletHistoryCache:
@@ -82,30 +124,50 @@ class WalletHistoryCache:
                     pages integer not null,
                     events_json text not null,
                     fetched_at integer not null,
+                    source text not null default '',
+                    status text not null default '',
                     primary key (address, chain, pages)
                 )
                 """
             )
+            # A cache written before providers had a name keeps working: the
+            # older rows are Blockscout rows, which is what they were.
+            columns = {row[1] for row in connection.execute("pragma table_info(wallet_history)")}
+            if "source" not in columns:
+                connection.execute("alter table wallet_history add column source text not null default ''")
+            if "status" not in columns:
+                connection.execute("alter table wallet_history add column status text not null default ''")
 
-    def get(self, address: str, chain: str, pages: int) -> list[dict] | None:
+    def get(self, address: str, chain: str, pages: int) -> tuple[list[dict], str, str] | None:
+        """``(events, source, status)``, or None when nothing usable is cached."""
+
         with self._connect() as connection:
             row = connection.execute(
-                "select events_json, fetched_at from wallet_history where address = ? and chain = ? and pages = ?",
+                "select events_json, fetched_at, source, status from wallet_history "
+                "where address = ? and chain = ? and pages = ?",
                 (address.lower(), chain, pages),
             ).fetchone()
         if row is None:
             return None
-        events_json, fetched_at = row
+        events_json, fetched_at, source, status = row
         if self.ttl_seconds and int(time.time()) - int(fetched_at) > self.ttl_seconds:
             return None
-        return json.loads(events_json)
+        return json.loads(events_json), source or BLOCKSCOUT_SOURCE, status or HISTORY_COMPLETE
 
-    def put(self, address: str, chain: str, pages: int, events: list[dict]) -> None:
+    def put(
+        self,
+        address: str,
+        chain: str,
+        pages: int,
+        events: list[dict],
+        source: str = BLOCKSCOUT_SOURCE,
+        status: str = HISTORY_COMPLETE,
+    ) -> None:
         with self._connect() as connection:
             connection.execute(
-                "insert or replace into wallet_history (address, chain, pages, events_json, fetched_at) "
-                "values (?, ?, ?, ?, ?)",
-                (address.lower(), chain, pages, json.dumps(events), int(time.time())),
+                "insert or replace into wallet_history (address, chain, pages, events_json, fetched_at, source, status) "
+                "values (?, ?, ?, ?, ?, ?, ?)",
+                (address.lower(), chain, pages, json.dumps(events), int(time.time()), source, status),
             )
 
     def count(self) -> int:
@@ -136,6 +198,169 @@ def fetch_evm_history(
         if not params:
             break
     return items
+
+
+def _rpc_call(rpc_url: str, payload: dict, timeout: float) -> dict:
+    """One JSON-RPC POST, with the URL never echoed into an error."""
+
+    request = urllib.request.Request(
+        rpc_url,
+        data=json.dumps(payload).encode(),
+        headers={
+            "content-type": "application/json",
+            "accept": "application/json",
+            "user-agent": "cupel-wallet-history/1",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.load(response)
+
+
+def _alchemy_page(
+    direction: dict,
+    page_key: str | None,
+    *,
+    rpc_url: str,
+    timeout: float,
+    page_size: int,
+) -> tuple[list[dict], str | None, str]:
+    """One page of one direction. Returns ``(transfers, next page key, status)``."""
+
+    call: dict = {
+        "fromBlock": "0x0",
+        "toBlock": "latest",
+        "category": list(ALCHEMY_TRANSFER_CATEGORY),
+        "maxCount": hex(page_size),
+        "withMetadata": True,
+        "excludeZeroValue": False,
+        "order": "desc",
+        **direction,
+    }
+    if page_key:
+        call["pageKey"] = page_key
+    payload = {"jsonrpc": "2.0", "id": 1, "method": "alchemy_getAssetTransfers", "params": [call]}
+    for attempt in range(FETCH_ATTEMPTS):
+        last_attempt = attempt + 1 >= FETCH_ATTEMPTS
+        try:
+            body = _rpc_call(rpc_url, payload, timeout)
+        except urllib.error.HTTPError as exc:
+            rate_limited = exc.code in RATE_LIMIT_CODES
+            if rate_limited and not last_attempt:
+                time.sleep(FETCH_BACKOFF_SECONDS * (2**attempt))
+                continue
+            return [], None, HISTORY_RATE_LIMITED if rate_limited else HISTORY_READ_ERROR
+        except (OSError, ValueError):
+            if not last_attempt:
+                time.sleep(FETCH_BACKOFF_SECONDS * (2**attempt))
+                continue
+            return [], None, HISTORY_READ_ERROR
+        error = body.get("error") or {}
+        if error:
+            code = int(error.get("code") or 0)
+            rate_limited = code in RATE_LIMIT_CODES
+            if rate_limited and not last_attempt:
+                time.sleep(FETCH_BACKOFF_SECONDS * (2**attempt))
+                continue
+            return [], None, HISTORY_RATE_LIMITED if rate_limited else HISTORY_READ_ERROR
+        result = body.get("result") or {}
+        return result.get("transfers") or [], result.get("pageKey") or None, HISTORY_COMPLETE
+    return [], None, HISTORY_RATE_LIMITED
+
+
+def _alchemy_log_index(item: dict, tx_hash: str, sender: str, recipient: str, value: int) -> int:
+    """The transfer's index inside its transaction.
+
+    Alchemy's ``uniqueId`` is ``<hash>:<index>`` for a log-based transfer and
+    ``<hash>:external`` for a native one, so the index is read from it when it
+    is there. Without one it is derived from the transfer itself, the same way
+    the TRON client derives it, so de-duplication against the case window still
+    lines up instead of collapsing a wallet's transfers in one transaction.
+    """
+
+    _, _, suffix = str(item.get("uniqueId") or "").partition(":")
+    if suffix.isdigit():
+        return int(suffix)
+    from app.services.tron_client import stable_log_index
+
+    return stable_log_index(tx_hash, sender, recipient, value)
+
+
+def _alchemy_row(item: dict) -> dict | None:
+    """An Alchemy transfer in the row shape the rest of this module reads."""
+
+    contract = item.get("rawContract") or {}
+    sender = item.get("from")
+    recipient = item.get("to")
+    raw_value = contract.get("value")
+    if not (sender and recipient and raw_value):
+        return None
+    try:
+        value = int(str(raw_value), 16)
+    except ValueError:
+        return None
+    try:
+        decimals = int(str(contract.get("decimal") or "0x0"), 16)
+    except ValueError:
+        decimals = 0
+    try:
+        block_number = int(str(item.get("blockNum") or "0x0"), 16)
+    except ValueError:
+        block_number = 0
+    tx_hash = str(item.get("hash") or "")
+    metadata = item.get("metadata") or {}
+    return {
+        "block_number": block_number,
+        "log_index": _alchemy_log_index(item, tx_hash, sender, recipient, value),
+        "timestamp": metadata.get("blockTimestamp") or "",
+        "transaction_hash": tx_hash,
+        "from": {"hash": sender},
+        "to": {"hash": recipient},
+        "total": {"value": str(value)},
+        "token": {
+            "address_hash": contract.get("address") or "0x" + "0" * 40,
+            "symbol": item.get("asset") or "UNKNOWN",
+            "decimals": decimals,
+        },
+    }
+
+
+def fetch_alchemy_history(
+    address: str,
+    pages: int,
+    *,
+    rpc_url: str,
+    timeout: float = 20.0,
+    page_size: int = ALCHEMY_PAGE_SIZE,
+) -> HistoryFetch:
+    """ERC-20 transfers for one address through Alchemy, in Blockscout's row shape.
+
+    A wallet's transfers sit on both sides of it and Alchemy filters by one side
+    at a time, so every page is one call for what the wallet sent and one for
+    what it received. The page budget is per direction, the way it is per wallet
+    on the Blockscout path.
+    """
+
+    size = max(1, min(int(page_size), ALCHEMY_MAX_PAGE_SIZE))
+    depth = max(1, int(pages))
+    rows: list[dict] = []
+    status = HISTORY_COMPLETE
+    for direction in ({"fromAddress": address}, {"toAddress": address}):
+        page_key: str | None = None
+        for _ in range(depth):
+            transfers, page_key, page_status = _alchemy_page(
+                direction, page_key, rpc_url=rpc_url, timeout=timeout, page_size=size
+            )
+            if page_status != HISTORY_COMPLETE:
+                # A partial read is not a history: the caller falls back to the
+                # other provider rather than widening on half a wallet.
+                return HistoryFetch(rows=[], source=ALCHEMY_SOURCE, status=page_status)
+            rows.extend(row for row in (_alchemy_row(item) for item in transfers) if row is not None)
+            if not page_key:
+                break
+        else:
+            if page_key:
+                status = HISTORY_PAGE_CAP
+    return HistoryFetch(rows=rows, source=ALCHEMY_SOURCE, status=status)
 
 
 def to_event(item: dict) -> DecodedTransferEvent | None:
@@ -172,7 +397,15 @@ def to_event(item: dict) -> DecodedTransferEvent | None:
 
 
 class WalletHistoryProvider:
-    """Cache in front of the history fetch."""
+    """Cache in front of the history fetch, with Alchemy ahead of Blockscout.
+
+    Alchemy is tried first for a chain it can serve, because it pages 1,000
+    transfers at a time against Blockscout's 50 and one page therefore covers
+    wallets the public endpoint cannot page at all. A wallet Alchemy cannot
+    read - rate-limited, failed, or no key in the environment - falls back to
+    Blockscout and is marked with that source rather than censored, so the case
+    still scores the wallet and the set says where each row came from.
+    """
 
     def __init__(
         self,
@@ -181,27 +414,64 @@ class WalletHistoryProvider:
         budget: HistoryBudget | None = None,
         fetcher=fetch_evm_history,
         bases: dict[str, str] | None = None,
+        alchemy_rpc_url: str | None = None,
+        alchemy_fetcher=fetch_alchemy_history,
+        timeout: float = 20.0,
     ) -> None:
         self.cache = cache
         self.budget = budget or HistoryBudget()
         self.fetcher = fetcher
         self.bases = dict(bases if bases is not None else BLOCKSCOUT_BASES)
+        self.alchemy_rpc_url = alchemy_rpc_url
+        self.alchemy_fetcher = alchemy_fetcher
+        self.timeout = timeout
 
     def supports(self, chain: str) -> bool:
         """Whether this deployment can read history for a chain at all."""
 
         return self.budget.enabled and chain.lower() in self.bases
 
-    def history(self, address: str, chain: str = "ethereum") -> list[DecodedTransferEvent]:
+    def alchemy_ready(self, chain: str) -> bool:
+        """Whether Alchemy can serve this chain's history here.
+
+        The URL has to name Alchemy: the same variable carries whatever RPC the
+        deployment traces through, and a plain node answers no transfer API.
+        """
+
+        return chain.lower() == "ethereum" and "alchemy" in (self.alchemy_rpc_url or "").lower()
+
+    def _fetch(self, address: str, chain_key: str) -> HistoryFetch:
+        if self.alchemy_ready(chain_key):
+            result = self.alchemy_fetcher(
+                address, self.budget.pages, rpc_url=self.alchemy_rpc_url, timeout=self.timeout
+            )
+            if result.status in (HISTORY_COMPLETE, HISTORY_PAGE_CAP):
+                return HistoryFetch(rows=result.rows, source=ALCHEMY_SOURCE, status=result.status)
+            rows = self.fetcher(address, self.budget.pages, base_url=self.bases[chain_key])
+            # The fallback is marked by its source, and keeps Alchemy's reason
+            # so a wallet that was widened the narrow way says why.
+            return HistoryFetch(rows=rows, source=BLOCKSCOUT_SOURCE, status=result.status)
+        rows = self.fetcher(address, self.budget.pages, base_url=self.bases[chain_key])
+        return HistoryFetch(rows=rows, source=BLOCKSCOUT_SOURCE, status=HISTORY_COMPLETE)
+
+    def history_with_source(self, address: str, chain: str = "ethereum") -> WalletHistory:
         if not self.supports(chain):
-            return []
+            return WalletHistory(events=[], source="", status=HISTORY_DISABLED)
         chain_key = chain.lower()
         cached = self.cache.get(address, chain_key, self.budget.pages)
         if cached is None:
-            cached = self.fetcher(address, self.budget.pages, base_url=self.bases[chain_key])
-            self.cache.put(address, chain_key, self.budget.pages, cached)
-        events = [event for event in (to_event(item) for item in cached) if event is not None]
-        return events
+            fetched = self._fetch(address, chain_key)
+            self.cache.put(
+                address, chain_key, self.budget.pages, fetched.rows, fetched.source, fetched.status
+            )
+            rows, source, status = fetched.rows, fetched.source, fetched.status
+        else:
+            rows, source, status = cached
+        events = [event for event in (to_event(row) for row in rows) if event is not None]
+        return WalletHistory(events=events, source=source, status=status)
+
+    def history(self, address: str, chain: str = "ethereum") -> list[DecodedTransferEvent]:
+        return self.history_with_source(address, chain).events
 
     def history_for(self, addresses: list[str], chain: str = "ethereum") -> dict[str, list[DecodedTransferEvent]]:
         return {address.lower(): self.history(address, chain) for address in addresses}

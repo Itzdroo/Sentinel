@@ -277,3 +277,205 @@ def test_engine_widening_is_off_at_zero() -> None:
         widen_limit=0,
     )
     assert provider.asked == []
+
+
+# --- Alchemy as the first history provider ---------------------------------
+
+ALCHEMY_URL = "https://eth-mainnet.g.alchemy.com/v2/not-a-real-key"
+
+
+def alchemy_transfer(**overrides) -> dict:
+    row = {
+        "blockNum": "0x" + format(19_000_000, "x"),
+        "uniqueId": "0x" + "a" * 64 + ":7",
+        "hash": "0x" + "a" * 64,
+        "from": "0x" + "1" * 40,
+        "to": "0x" + "2" * 40,
+        "value": 1.5,
+        "asset": "USDT",
+        "category": "erc20",
+        "rawContract": {"value": "0x16e360", "address": "0x" + "d" * 40, "decimal": "0x6"},
+        "metadata": {"blockTimestamp": "2024-01-01T00:00:00.000Z"},
+    }
+    row.update(overrides)
+    return row
+
+
+def test_alchemy_row_keeps_the_log_index_and_the_raw_value() -> None:
+    from app.services.wallet_history import _alchemy_row, to_event
+
+    mapped = _alchemy_row(alchemy_transfer())
+    assert mapped is not None
+    assert mapped["log_index"] == 7
+    assert mapped["total"]["value"] == str(1_500_000)
+    assert mapped["token"]["decimals"] == 6
+    event_row = to_event(mapped)
+    assert event_row is not None
+    assert event_row.tx_hash == "0x" + "a" * 64
+    assert event_row.value_raw == 1_500_000
+    assert event_row.amount == 1.5
+    assert event_row.token_symbol == "USDT"
+    assert event_row.block_number == 19_000_000
+    assert event_row.block_timestamp == 1_704_067_200
+
+
+def test_a_transfer_without_a_numeric_index_still_gets_a_stable_one() -> None:
+    from app.services.wallet_history import _alchemy_row
+
+    first = _alchemy_row(alchemy_transfer(uniqueId="0x" + "a" * 64 + ":external"))
+    second = _alchemy_row(alchemy_transfer(uniqueId="0x" + "a" * 64 + ":external"))
+    assert first is not None and second is not None
+    assert first["log_index"] == second["log_index"]
+    # Two transfers in one transaction must not share an index.
+    other = _alchemy_row(
+        alchemy_transfer(uniqueId="0x" + "a" * 64 + ":external", rawContract={"value": "0x1", "address": "0x" + "d" * 40, "decimal": "0x6"})
+    )
+    assert other is not None and other["log_index"] != first["log_index"]
+
+
+def test_alchemy_is_tried_first_and_the_row_says_so(tmp_path: Path) -> None:
+    from app.services.wallet_history import ALCHEMY_SOURCE, HistoryFetch
+
+    blockscout_calls: list[str] = []
+
+    def blockscout(address: str, pages: int, base_url: str | None = None) -> list[dict]:
+        blockscout_calls.append(address)
+        return []
+
+    def alchemy(address: str, pages: int, *, rpc_url: str, timeout: float = 20.0) -> HistoryFetch:
+        assert rpc_url == ALCHEMY_URL
+        assert pages == 2
+        return HistoryFetch(rows=[], source=ALCHEMY_SOURCE)
+
+    provider = WalletHistoryProvider(
+        WalletHistoryCache(tmp_path / "history.db"),
+        budget=HistoryBudget(pages=2),
+        fetcher=blockscout,
+        alchemy_rpc_url=ALCHEMY_URL,
+        alchemy_fetcher=alchemy,
+    )
+    history = provider.history_with_source("0xabc")
+    assert history.source == ALCHEMY_SOURCE
+    assert history.status == "complete"
+    assert blockscout_calls == []
+
+
+def test_a_wallet_alchemy_cannot_read_falls_back_marked_not_censored(tmp_path: Path) -> None:
+    from app.services.wallet_history import ALCHEMY_SOURCE, BLOCKSCOUT_SOURCE, HistoryFetch
+
+    row = {
+        "block_number": 19_000_000,
+        "log_index": 1,
+        "timestamp": "2024-01-01T00:00:00.000000Z",
+        "transaction_hash": "0x" + "b" * 64,
+        "from": {"hash": "0x" + "1" * 40},
+        "to": {"hash": "0x" + "2" * 40},
+        "total": {"value": "1500000"},
+        "token": {"address_hash": "0x" + "d" * 40, "symbol": "USDT", "decimals": 6},
+    }
+
+    def alchemy(address: str, pages: int, *, rpc_url: str, timeout: float = 20.0) -> HistoryFetch:
+        return HistoryFetch(rows=[], source=ALCHEMY_SOURCE, status="rate_limited")
+
+    provider = WalletHistoryProvider(
+        WalletHistoryCache(tmp_path / "history.db"),
+        budget=HistoryBudget(pages=2),
+        fetcher=lambda address, pages, base_url=None: [row],
+        alchemy_rpc_url=ALCHEMY_URL,
+        alchemy_fetcher=alchemy,
+    )
+    history = provider.history_with_source("0xabc")
+    assert history.source == BLOCKSCOUT_SOURCE
+    assert history.status == "rate_limited"
+    assert len(history.events) == 1
+    # The cache keeps the fallback and its reason, so a second trace says the same.
+    again = provider.history_with_source("0xabc")
+    assert again.source == BLOCKSCOUT_SOURCE
+    assert again.status == "rate_limited"
+    assert len(again.events) == 1
+
+
+def test_a_non_alchemy_rpc_url_is_never_asked_for_history(tmp_path: Path) -> None:
+    from app.services.wallet_history import BLOCKSCOUT_SOURCE, HistoryFetch
+
+    asked: list[str] = []
+
+    def alchemy(address: str, pages: int, *, rpc_url: str, timeout: float = 20.0) -> HistoryFetch:
+        asked.append(address)
+        return HistoryFetch(rows=[], source="alchemy:eth")
+
+    provider = WalletHistoryProvider(
+        WalletHistoryCache(tmp_path / "history.db"),
+        budget=HistoryBudget(pages=2),
+        fetcher=lambda address, pages, base_url=None: [],
+        alchemy_rpc_url="http://localhost:8545",
+        alchemy_fetcher=alchemy,
+    )
+    history = provider.history_with_source("0xabc")
+    assert history.source == BLOCKSCOUT_SOURCE
+    assert asked == []
+
+
+def test_alchemy_pages_until_the_page_key_runs_out(tmp_path: Path, monkeypatch) -> None:
+    from app.services import wallet_history as module
+
+    pages_seen: list[dict] = []
+
+    def fake_call(rpc_url: str, payload: dict, timeout: float) -> dict:
+        call = payload["params"][0]
+        pages_seen.append(call)
+        if "pageKey" in call:
+            return {"result": {"transfers": [alchemy_transfer(uniqueId="0x" + "c" * 64 + ":2")]}}
+        return {
+            "result": {
+                "transfers": [alchemy_transfer()],
+                "pageKey": "next",
+            }
+        }
+
+    monkeypatch.setattr(module, "_rpc_call", fake_call)
+    result = module.fetch_alchemy_history("0xabc", 3, rpc_url=ALCHEMY_URL)
+    assert result.status == "complete"
+    # Two directions, two pages each: sent and received.
+    assert len(pages_seen) == 4
+    assert len(result.rows) == 4
+    assert {row["log_index"] for row in result.rows} == {7, 2}
+
+
+def test_alchemy_reports_a_page_cap_rather_than_pretending_it_finished(tmp_path: Path, monkeypatch) -> None:
+    from app.services import wallet_history as module
+
+    monkeypatch.setattr(
+        module,
+        "_rpc_call",
+        lambda rpc_url, payload, timeout: {"result": {"transfers": [alchemy_transfer()], "pageKey": "more"}},
+    )
+    result = module.fetch_alchemy_history("0xabc", 2, rpc_url=ALCHEMY_URL)
+    assert result.status == "page_cap"
+    assert len(result.rows) == 4
+
+
+def test_a_cache_written_before_providers_had_a_name_still_reads(tmp_path: Path) -> None:
+    import sqlite3
+
+    from app.services.wallet_history import BLOCKSCOUT_SOURCE
+
+    db = tmp_path / "history.db"
+    connection = sqlite3.connect(db)
+    connection.execute(
+        "create table wallet_history (address text not null, chain text not null, pages integer not null, "
+        "events_json text not null, fetched_at integer not null, primary key (address, chain, pages))"
+    )
+    connection.execute(
+        "insert into wallet_history values (?, ?, ?, ?, ?)",
+        ("0xabc", "ethereum", 2, "[]", 2_000_000_000),
+    )
+    connection.commit()
+    connection.close()
+    cache = WalletHistoryCache(db)
+    cached = cache.get("0xabc", "ethereum", 2)
+    assert cached is not None
+    rows, source, status = cached
+    assert rows == []
+    assert source == BLOCKSCOUT_SOURCE
+    assert status == "complete"
