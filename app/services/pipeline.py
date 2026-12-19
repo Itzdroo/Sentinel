@@ -54,6 +54,11 @@ class FlowAnalyzer:
         self.wallet_history = WalletHistoryProvider(
             WalletHistoryCache(APP_DIR.parent / "data" / "wallet_history.sqlite3"),
             budget=HistoryBudget(pages=self.settings.ml_history_pages),
+            # Alchemy only when the deployment asks for it: the RPC URL is the
+            # key it already holds, and a non-Alchemy node cannot serve history.
+            alchemy_rpc_url=(
+                self.settings.ethereum_rpc_url if self.settings.ml_history_provider == "alchemy" else None
+            ),
         )
         self.report_builder = UseCaseReportBuilder()
         self.serializer = D3PayloadSerializer()
