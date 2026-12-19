@@ -39,7 +39,7 @@ class UseCaseReportBuilder:
             return self._defi_audit_report(graph, events, anomalies, protocol_roles)
         if profile == "compliance_reporting":
             return self._compliance_report(graph, events, anomalies, protocol_roles)
-        return self._incident_response_report(graph, events, anomalies, protocol_roles)
+        return self._incident_response_report(graph, events, anomalies, protocol_roles, root_target=root_target)
 
     def detect_protocol_roles(
         self,
@@ -231,11 +231,13 @@ class UseCaseReportBuilder:
         events: list[DecodedTransferEvent],
         anomalies: list[AnomalyFinding],
         roles: list[ProtocolRoleFinding],
+        *,
+        root_target: str | None = None,
     ) -> UseCaseReport:
         dispersal_roles = [role for role in roles if role.role in {"dispersal_hub", "collector_wallet"}]
         exchange_roles = [role for role in roles if role.role == "exchange_candidate"]
         bridge_roles = [role for role in roles if role.role == "bridge_candidate"]
-        ranked_candidates = self._rank_dispersal_candidates(graph, events, roles, anomalies)
+        ranked_candidates = self._rank_dispersal_candidates(graph, events, roles, anomalies, root_target=root_target)
         candidate_count = len(ranked_candidates) if ranked_candidates else len(dispersal_roles)
         blocks = [event.block_number for event in events]
         unique_recipients = {event.to_address for event in events}
@@ -366,6 +368,8 @@ class UseCaseReportBuilder:
         events: list[DecodedTransferEvent],
         roles: list[ProtocolRoleFinding],
         anomalies: list[AnomalyFinding],
+        *,
+        root_target: str | None = None,
     ) -> list[RankedDispersalCandidate]:
         if not events or not graph.nodes:
             return []
@@ -376,13 +380,20 @@ class UseCaseReportBuilder:
         if not wallet_nodes:
             return []
 
-        root_address = events[0].from_address.lower()
-        if root_address not in [w.lower() for w in wallet_nodes]:
-            root_address = wallet_nodes[0].lower()
+        # The root is the address the caller asked about, not the sender of the
+        # first decoded event. When the traced wallet is the recipient of the
+        # first transfer, which is the ordinary shape of a scam case, the two
+        # differ: that sender is the counterparty, and ranking from it put the
+        # traced wallet in its own dispersal list and measured every hop from
+        # the wrong node.
+        root_address = (root_target or events[0].from_address).lower()
+        root_node_in_graph = next((w for w in wallet_nodes if w.lower() == root_address), None)
+        if root_node_in_graph is None:
+            root_node_in_graph = wallet_nodes[0]
+            root_address = root_node_in_graph.lower()
 
         undirected_g = graph.to_undirected()
         hop_distances: dict[str, int] = {}
-        root_node_in_graph = events[0].from_address if events[0].from_address in undirected_g else wallet_nodes[0]
 
         for w in wallet_nodes:
             w_lower = w.lower()
