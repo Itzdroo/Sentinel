@@ -22,6 +22,8 @@ class StructuredJsonFormatter(logging.Formatter):
         "finding_total",
         "finding_counts",
         "feature_schema_version",
+        "credits",
+        "chain",
     )
 
     def format(self, record: logging.LogRecord) -> str:
