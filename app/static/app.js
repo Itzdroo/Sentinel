@@ -270,7 +270,23 @@ async function fetchAnalysis() {
       headers: { Accept: "application/json" },
       signal: activeRequest.signal,
     });
-    const data = await response.json();
+    const contentType = response.headers.get("content-type") || "";
+    if (!contentType.toLowerCase().includes("application/json")) {
+      // A deploy replaces the instance, so a request in flight can come back as
+      // the proxy's HTML error page. Say that in words: a parser error is not
+      // something an investigator can act on.
+      throw new Error(
+        `The analysis was interrupted before it finished (HTTP ${response.status}). This happens when the service restarts mid-run; run it again.`,
+      );
+    }
+    let data;
+    try {
+      data = await response.json();
+    } catch (parseError) {
+      throw new Error(
+        `The analysis was interrupted before it finished (HTTP ${response.status}). Run it again.`,
+      );
+    }
     if (!response.ok) {
       const message = data.detail?.message || data.detail || "Analysis failed";
       throw new Error(message);
