@@ -10,7 +10,7 @@
     "medium": 0.855643
   },
   "trained_on": "147 wallets from the ScamSniffer public scam/phishing address blacklist against 135 ordinary externally owned wallets sampled from Ethereum blocks inside those scam wallets' own active periods, with public transfer histories read from the Blockscout API.",
-  "caveat": "Fitted on 147 scam wallets against 135 ordinary wallets whose activity spread was matched to theirs, so the score is not a restatement of how busy a wallet is. It has not been validated against an independent source yet, and ordinary wallets that move value straight through can score like scam wallets. Read it as a triage ranking, not a probability.",
+  "caveat": "Fitted on 147 scam wallets against 135 ordinary wallets whose activity spread was matched to theirs, so the score is not a restatement of how busy a wallet is. It has not been validated against an independent source yet, and ordinary wallets that move value straight through can score like scam wallets. Read it as a triage ranking, not a probability. The evaluation numbers are upper bounds: wallets busier than the fetch page cap were dropped, and the busiest wallets dropped were ordinary, so precision and the AUCs are measured on a sample missing them.",
   "features": [
     {
       "name": "out_in_ratio",

@@ -57,6 +57,22 @@ matched down to 135 so their activity spread matches the scam class.
 | Recall at 5% FPR | 0.591 |
 | Brier | 0.140 |
 
+**Every number in that table is an upper bound, not an estimate.** They were measured on wallets whose
+transfer history fit inside the fetch page cap. A wallet busier than the cap was dropped from both
+classes, and in this sample that removed the busiest ordinary wallets: 51 of the 177 ordinary wallets
+in the evaluation population. Busy wallets are what the activity features rank highest, so restoring
+them can only add high-scoring non-scam wallets to the top of the ranking. Three of them inside the top
+25 would take precision at 25 from 0.920 to 0.80. The ROC AUC, PR AUC, recall at fixed FPR and Brier
+figures carry the same bias for the same reason, and none of them should be quoted without this
+paragraph.
+
+**Two different 0.92s, which agree by coincidence.** The 0.920 precision at 25 above is this holdout:
+84 wallets, 44 scam and 40 ordinary, from the training build. The frozen evaluation set in
+`app/data/ml/frozen_set.json` also reports precision at 25 of 0.92, on 284 wallets after its own
+censoring. They are separate measurements on separate samples. The frozen set's number is the one that
+moves only when the model or the data source changes, and its censored rows are the same busy
+population described above, so the same caveat applies to it for the same reason.
+
 Cross-validated ROC AUC on the training half while choosing features and L2: 0.944.
 Bands: **high** at score >= 0.948, **medium** at score >= 0.856.
 
