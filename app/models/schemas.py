@@ -370,6 +370,7 @@ class MlRiskAssessment(BaseModel):
     exit_hop: ExitHop | None = None
     ranking: list[MlWalletRisk] = Field(default_factory=list)
     recipients: list[MlRecipient] = Field(default_factory=list)
+    recipients_total: int = Field(default=0, ge=0)
     window_only_note: str | None = None
     wallets_scored: int = Field(default=0, ge=0)
     note: str

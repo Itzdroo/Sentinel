@@ -177,3 +177,20 @@ def test_root_is_scored_for_an_audit_profile_only() -> None:
 
     assert VICTIM.lower() not in [row.address for row in incident.ranking]
     assert VICTIM.lower() in [row.address for row in audit.ranking]
+
+
+def test_the_recipient_list_is_capped_and_the_total_is_kept() -> None:
+    # A depth-1 star on a busy chain is thousands of single-receipt wallets. The
+    # response carries a readable slice of them and the true count, not the lot.
+    from app.services.graph_builder import GraphConstructionFactory
+    from app.services.ml.engine import MAX_RECIPIENTS, MlRiskEngine
+
+    target = "0x" + "1" * 40
+    events = [event(target, "0x" + f"{i:040x}", 1.0 + i, 5) for i in range(1, MAX_RECIPIENTS + 10)]
+    graph = GraphConstructionFactory().build(events, max_depth=1)
+    assessment = MlRiskEngine().assess(graph, events, [], target=target, profile="defi_audit")
+    assert assessment is not None
+    assert len(assessment.recipients) == MAX_RECIPIENTS
+    # One of them is the exit hop, reported at the top rather than as a recipient.
+    assert assessment.recipients_total == len(events) - 1
+    assert "largest of" in assessment.note

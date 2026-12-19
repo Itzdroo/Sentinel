@@ -33,6 +33,11 @@ from app.services.ml.model import Driver, RiskModel
 MODEL_PATH = APP_DIR / "data" / "ml" / "risk_model.json"
 MAX_DRIVERS = 3
 MAX_RANKED = 25
+# The recipient list is shown, not read in full: a depth-1 case on a busy chain
+# can have thousands of single-receipt wallets, and every one of them would
+# otherwise be serialised into the response and rendered into the panel. A
+# five-thousand-wallet case was a 1.2 MB response before this cap.
+MAX_RECIPIENTS = 25
 
 
 class MlRiskEngine:
@@ -186,6 +191,8 @@ class MlRiskEngine:
                 )
             )
         recipients.sort(key=lambda row: (-row.amount, row.address.lower()))
+        recipients_total = len(recipients)
+        recipients = recipients[:MAX_RECIPIENTS]
 
         scored: list[tuple[float, str, str, list[Driver], int | None, list[str]]] = []
         for address, hops in eligible:
@@ -248,6 +255,7 @@ class MlRiskEngine:
             exit_hop=exit_hop,
             ranking=ranking,
             recipients=recipients,
+            recipients_total=recipients_total,
             window_only_note=window_only_note,
             wallets_scored=len(profiles),
             note=_note(
@@ -258,6 +266,7 @@ class MlRiskEngine:
                 widened=widened,
                 chain=chain,
                 recipients=len(recipients),
+                recipients_total=recipients_total,
                 tied=tied,
             ),
         )
@@ -329,6 +338,7 @@ def _note(
     widened: int = 0,
     chain: str = "ethereum",
     recipients: int = 0,
+    recipients_total: int = 0,
     tied: int = 0,
 ) -> str:
     parts: list[str] = []
@@ -348,8 +358,9 @@ def _note(
             "than on this case's block window."
         )
     if recipients:
+        shown = "" if recipients_total <= recipients else f" (the {recipients} largest of {recipients_total})"
         parts.append(
-            f"{recipients} wallet(s) received a transfer in this window and did nothing else, so "
+            f"{recipients_total} wallet(s) received a transfer in this window and did nothing else{shown}, so "
             "they are listed as recipients without a score. A single receipt carries no behaviour "
             "to judge: every wallet in that shape has the same features, and scoring it would put "
             "the same low number on all of them."
