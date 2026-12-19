@@ -497,6 +497,36 @@ html[data-theme="editorial"] .report-panel > strong {
   font-weight: 400;
 }
 
+/* What the trace cannot prove. A hairline above, the same muted ink as the rest
+ * of the card, and no accent: these lines say where the case stops, so they are
+ * read after the findings rather than competing with them. */
+.provenance {
+  display: grid;
+  gap: 6px;
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.provenance > strong {
+  font-size: 11px;
+  letter-spacing: var(--label-spacing);
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.provenance p {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+html[data-theme="editorial"] .provenance p {
+  color: var(--ink);
+  opacity: 0.72;
+}
+
 .report-panel p {
   margin: 0;
   color: var(--muted);
