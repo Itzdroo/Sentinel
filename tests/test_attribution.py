@@ -157,3 +157,30 @@ def test_a_hub_is_credited_only_with_what_arrived_from_the_trail() -> None:
     assert trail.attributed_value == pytest.approx(400.0)
     assert trail.attributed_share_of_root == pytest.approx(1.0)
     assert trail.value_share == pytest.approx(400.0 / 900_600.0, abs=1e-6)
+
+
+def test_the_trail_names_the_token_it_followed() -> None:
+    """A per-token walk has to say which token it walked.
+
+    The walk only steps on transfers denominated in the token it was given, so a
+    case that moved other tokens, or NFTs, has no trail for them. Without the
+    token on the report, a reader takes "nothing was placed on a trail" as a
+    statement about the wallet, which is how the page came to say a wallet with
+    twelve NFT transfers had sent nothing.
+    """
+
+    events = [event(ROOT, HOP, 150.0, second=0), event(HOP, FRESH, 149.0, second=156)]
+
+    trail = build_trail(events, root=ROOT, token_symbol="USDT")
+
+    assert trail.token_symbol == "USDT"
+
+
+def test_a_trail_that_followed_no_token_says_so_rather_than_guessing() -> None:
+    """No token given means every token was walked, and the report says None."""
+
+    events = [event(ROOT, HOP, 150.0, second=0)]
+
+    trail = build_trail(events, root=ROOT, token_symbol=None)
+
+    assert trail.token_symbol is None
