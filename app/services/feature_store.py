@@ -40,6 +40,7 @@ class FeatureStore:
         narrow_block_window: int = 2,
         thresholds: HeuristicThresholds | None = None,
         partial_wallets: frozenset[str] = frozenset(),
+        root: str | None = None,
     ) -> FeatureStoreResult:
         findings = self.heuristics.analyze(
             graph,
@@ -47,6 +48,7 @@ class FeatureStore:
             narrow_block_window=narrow_block_window,
             thresholds=thresholds,
             partial_wallets=partial_wallets,
+            root=root,
         )
         features = self.extract_wallet_features(events, narrow_block_window=narrow_block_window)
         outcomes = self.heuristics.diagnose(
