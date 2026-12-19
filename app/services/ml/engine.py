@@ -9,6 +9,7 @@ investigator, and every score ships with the features that produced it.
 from __future__ import annotations
 
 import math
+from collections import Counter
 from pathlib import Path
 
 import networkx as nx
@@ -232,7 +233,12 @@ class MlRiskEngine:
         # A rank is a claim that one wallet is more suspicious than the next.
         # Where the scores are identical the order is alphabetical, so the note
         # says so rather than letting the numbering imply a judgement.
-        tied = len(scored) - len({round(row[0], 6) for row in scored})
+        # How many wallets are actually in a tie, and in how many groups. Counting
+        # the rows beyond the first of each group understates it: a pair would be
+        # reported as one wallet "sharing a score with itself".
+        tie_sizes = Counter(round(row[0], 6) for row in scored)
+        tie_groups = sum(1 for size in tie_sizes.values() if size > 1)
+        tied = sum(size for size in tie_sizes.values() if size > 1)
 
         # The chain caveat goes above the list rather than into the note below it:
         # it says the numbers under it mean less than they look, and a reader who
@@ -268,6 +274,7 @@ class MlRiskEngine:
                 recipients=len(recipients),
                 recipients_total=recipients_total,
                 tied=tied,
+                tie_groups=tie_groups,
             ),
         )
 
@@ -340,6 +347,7 @@ def _note(
     recipients: int = 0,
     recipients_total: int = 0,
     tied: int = 0,
+    tie_groups: int = 0,
 ) -> str:
     parts: list[str] = []
     if exit_hop is None:
@@ -366,9 +374,10 @@ def _note(
             "the same low number on all of them."
         )
     if tied:
+        groups = "one group" if tie_groups == 1 else f"{tie_groups} groups"
         parts.append(
-            f"{tied} wallet(s) share an identical score, so the order among them is alphabetical "
-            "and not a ranking."
+            f"{tied} wallet(s), in {groups}, share an identical score, so the order among them is "
+            "alphabetical and not a ranking."
         )
     if findings:
         parts.append(f"{findings} rule finding(s) on this case are reported separately from the score.")
