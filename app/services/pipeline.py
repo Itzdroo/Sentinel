@@ -246,20 +246,23 @@ class FlowAnalyzer:
         decoded_events: list[DecodedTransferEvent],
         request: AnalyzeRequest,
     ) -> Any:
-        """Per-wallet conservation, with opening balances where they can be read.
+        """Per-wallet conservation, with opening balances where they were asked for.
 
-        Only wallets whose visible outflow runs past their visible inflow get a
-        balance lookup, so a wide trace does not turn into one API call per
-        wallet. Everything else conserves from its transfers alone.
+        The derivation is opt-in: it costs a page-through per wallet on TRON and
+        no rule, score or page element reads the result, so by default the
+        report says the opening balance is not available. When it is enabled,
+        only wallets whose visible outflow runs past their visible inflow get a
+        lookup, so a wide trace does not turn into one API call per wallet.
         """
 
         flows = wallet_flows(decoded_events)
         needing = wallets_needing_opening_balance(flows)
         limit = int(getattr(self.settings, "tron_balance_lookup_limit", 0))
+        enabled = bool(getattr(self.settings, "balance_lookup_enabled", False))
         balances: dict[str, Any] = {}
         family = get_chain_config(request.chain).family
         contract = _dominant_contract(decoded_events)
-        if needing and family == "tron" and contract is not None and limit > 0:
+        if needing and enabled and family == "tron" and contract is not None and limit > 0:
             for address in needing[:limit]:
                 try:
                     point = client.balance_at_block(address, contract, ingestion_result.from_block)
