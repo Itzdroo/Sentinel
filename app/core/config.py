@@ -73,6 +73,13 @@ class Settings(BaseModel):
     ml_history_provider: Literal["blockscout", "alchemy"] = Field(default="blockscout")
     # Pages per direction when Alchemy is the provider. Its page is 1,000 rows
     # against Blockscout's 50, so the two depths are not the same number.
+    #
+    # Two, from the measured distribution rather than from taste: of the frozen
+    # set's 58 censored wallets, 35 have under 2,000 transfers and are covered
+    # by two pages, and 20 have more than 10,000, which no small budget covers.
+    # Ten pages returns 40 of the 58 complete against 36 at two, and leaves the
+    # same twenty biggest wallets censored, so it costs five times the worst case
+    # for four wallets. The tail needs a different design, not a bigger number.
     ml_history_alchemy_pages: int = Field(default=2, ge=1, le=20)
     analytics_salt: str = Field(default="sentinel-demo-analytics")
 
