@@ -53,7 +53,7 @@ class Settings(BaseModel):
     # conservation block reports not_available instead.
     balance_lookup_enabled: bool = Field(default=False)
     # How many wallets may get a balance-at-window-start lookup in one trace.
-    tron_balance_lookup_limit: int = Field(default=40, ge=0, le=500)
+    tron_balance_lookup_limit: int = Field(default=0, ge=0, le=500)
     tron_calls_per_second: int = Field(default=5, ge=1, le=50)
     # TronGrid rate-limits on credits per second, not on requests. 300 is the
     # ceiling for requests without a key, so it is the default that is safe for
@@ -69,6 +69,7 @@ class Settings(BaseModel):
 
     @classmethod
     def from_env(cls) -> "Settings":
+        balance_lookup_enabled = os.getenv("BALANCE_LOOKUP_ENABLED", "false").lower() in {"1", "true", "yes", "on"}
         return cls(
             ethereum_rpc_url=os.getenv("ETHEREUM_RPC_URL", "http://localhost:8545"),
             rpc_timeout_seconds=int(os.getenv("RPC_TIMEOUT_SECONDS", "20")),
@@ -91,8 +92,10 @@ class Settings(BaseModel):
             tron_max_pages_per_address=int(os.getenv("TRON_MAX_PAGES_PER_ADDRESS", "25")),
             tron_max_trace_addresses=int(os.getenv("TRON_MAX_TRACE_ADDRESSES", "30")),
             tron_contract_filter=os.getenv("TRON_CONTRACT_FILTER") or None,
-            balance_lookup_enabled=os.getenv("BALANCE_LOOKUP_ENABLED", "false").lower() in {"1", "true", "yes", "on"},
-            tron_balance_lookup_limit=int(os.getenv("TRON_BALANCE_LOOKUP_LIMIT", "40")),
+            balance_lookup_enabled=balance_lookup_enabled,
+            tron_balance_lookup_limit=(
+                int(os.getenv("TRON_BALANCE_LOOKUP_LIMIT", "40")) if balance_lookup_enabled else 0
+            ),
             tron_calls_per_second=int(os.getenv("TRON_CALLS_PER_SECOND", "5")),
             tron_credits_per_second=int(os.getenv("TRON_CREDITS_PER_SECOND", "300")),
             database_url=os.getenv("DATABASE_URL") or None,
