@@ -5,6 +5,7 @@ from typing import Any
 
 import networkx as nx
 
+from app.services.heuristics import PARTIAL_NOTE
 from app.models.schemas import (
     AnalysisProfile,
     AnomalyFinding,
@@ -24,6 +25,7 @@ class UseCaseReportBuilder:
         *,
         profile: AnalysisProfile,
         root_target: str | None = None,
+        partial_wallets: frozenset[str] = frozenset(),
     ) -> UseCaseReport:
         # The traced address is an input, not a discovered role. Incident
         # response treats it as the victim, so it is excluded there; the audit
@@ -39,7 +41,14 @@ class UseCaseReportBuilder:
             return self._defi_audit_report(graph, events, anomalies, protocol_roles)
         if profile == "compliance_reporting":
             return self._compliance_report(graph, events, anomalies, protocol_roles)
-        return self._incident_response_report(graph, events, anomalies, protocol_roles, root_target=root_target)
+        return self._incident_response_report(
+            graph,
+            events,
+            anomalies,
+            protocol_roles,
+            root_target=root_target,
+            partial_wallets=partial_wallets,
+        )
 
     def detect_protocol_roles(
         self,
@@ -233,11 +242,14 @@ class UseCaseReportBuilder:
         roles: list[ProtocolRoleFinding],
         *,
         root_target: str | None = None,
+        partial_wallets: frozenset[str] = frozenset(),
     ) -> UseCaseReport:
         dispersal_roles = [role for role in roles if role.role in {"dispersal_hub", "collector_wallet"}]
         exchange_roles = [role for role in roles if role.role == "exchange_candidate"]
         bridge_roles = [role for role in roles if role.role == "bridge_candidate"]
-        ranked_candidates = self._rank_dispersal_candidates(graph, events, roles, anomalies, root_target=root_target)
+        ranked_candidates = self._rank_dispersal_candidates(
+            graph, events, roles, anomalies, root_target=root_target, partial_wallets=partial_wallets
+        )
         candidate_count = len(ranked_candidates) if ranked_candidates else len(dispersal_roles)
         blocks = [event.block_number for event in events]
         unique_recipients = {event.to_address for event in events}
@@ -370,6 +382,7 @@ class UseCaseReportBuilder:
         anomalies: list[AnomalyFinding],
         *,
         root_target: str | None = None,
+        partial_wallets: frozenset[str] = frozenset(),
     ) -> list[RankedDispersalCandidate]:
         if not events or not graph.nodes:
             return []
@@ -447,6 +460,7 @@ class UseCaseReportBuilder:
             ex_str = "; flagged as Exchange/Bridge Touchpoint" if is_ex else ""
             justification_detail = f"{formatted_val} routed in {hops} hop{'s' if hops > 1 else ''}{ex_str}"
 
+            is_partial = w_lower in partial_wallets
             scored_candidates.append({
                 "address": w,
                 "score": composite_score,
@@ -454,6 +468,8 @@ class UseCaseReportBuilder:
                 "hops": hops,
                 "is_exchange": is_ex,
                 "justification_detail": justification_detail,
+                "partial": is_partial,
+                "partial_note": PARTIAL_NOTE if is_partial else None,
             })
 
         # Value order, not risk order. This card sits next to the model's
@@ -475,6 +491,8 @@ class UseCaseReportBuilder:
                     hops=c["hops"],
                     is_exchange=c["is_exchange"],
                     justification=rank_justification,
+                    partial=c["partial"],
+                    partial_note=c["partial_note"],
                 )
             )
 

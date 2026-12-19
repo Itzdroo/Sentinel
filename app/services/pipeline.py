@@ -184,6 +184,7 @@ class FlowAnalyzer:
             anomalies,
             profile=request.analysis_profile,
             root_target=request.target,
+            partial_wallets=partial_wallets,
         )
         metadata = AnalysisMetadata(
             chain=request.chain,

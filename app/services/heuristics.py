@@ -35,6 +35,12 @@ def restore_display_addresses(
     return findings
 
 
+# The one sentence for partial data, used by the findings and by the report's
+# value cards: a reader who quotes a number has to know it was computed over a
+# transfer list that was cut.
+PARTIAL_NOTE = "Computed from a transfer list cut at the page or row budget; the wallet's totals are partial."
+
+
 class ForensicsHeuristicsEngine:
     def analyze(
         self,
@@ -76,7 +82,7 @@ class ForensicsHeuristicsEngine:
             if finding.node and finding.node.lower() in partial_wallets:
                 finding.partial = True
                 finding.partial_note = (
-                    "Computed from a transfer list cut at the page or row budget; the wallet's totals are partial."
+                    PARTIAL_NOTE
                 )
         return findings
 

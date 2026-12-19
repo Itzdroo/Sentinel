@@ -255,6 +255,10 @@ class RankedDispersalCandidate(BaseModel):
     hops: int = Field(default=1, ge=1)
     is_exchange: bool = False
     justification: str
+    # Same vocabulary as AnomalyFinding: the number on the card is a total over
+    # a transfer list that was cut, and a reader who quotes it has to know.
+    partial: bool = False
+    partial_note: str | None = None
 
 
 class UseCaseReport(BaseModel):
