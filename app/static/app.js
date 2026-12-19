@@ -570,49 +570,70 @@ function renderStats(payload) {
 
 function renderFindings(findings, outcomes = []) {
   const unique = dedupeFindings(findings);
+  const declined = (outcomes || []).filter((outcome) => !outcome.findings && outcome.note);
+
   if (!unique.length) {
     anomalyList.className = "finding-list muted";
     // An empty panel that looks the same as a clean case is the worst output
     // this tool can give, so say what each rule saw and why it declined.
-    const declined = (outcomes || []).filter((outcome) => !outcome.findings && outcome.note);
     if (!declined.length) {
       anomalyList.textContent = "None";
       return;
     }
-    anomalyList.replaceChildren(
-      ...declined.map((outcome) => {
-        const item = document.createElement("article");
-        item.className = "finding low";
-        const title = document.createElement("strong");
-        title.textContent = `${titleCase(outcome.rule)} - no finding`;
-        const why = document.createElement("div");
-        why.textContent = outcome.note;
-        item.append(title, why);
-        return item;
-      }),
-    );
+    anomalyList.replaceChildren(declinedRules(declined));
     return;
   }
+
   anomalyList.className = "finding-list";
-  anomalyList.replaceChildren(...unique.map((finding) => {
+  const items = unique.map(findingItem);
+  // The rules that ran and declined are most useful on a case that found
+  // something: they say what else was nearly there, and what would have been
+  // reported under a different window. They sit below the findings and quieter,
+  // so a real finding still leads.
+  if (declined.length) {
+    items.push(declinedRules(declined));
+  }
+  anomalyList.replaceChildren(...items);
+}
+
+function findingItem(finding) {
+  const item = document.createElement("article");
+  item.className = `finding ${finding.severity}`;
+  const title = document.createElement("strong");
+  const wallet = finding.node ? ` - ${shortAddress(finding.node)}` : "";
+  title.textContent = `${titleCase(finding.type)} - ${finding.severity}${wallet}`;
+  const description = document.createElement("div");
+  description.textContent = finding.description;
+  const path = document.createElement("code");
+  path.textContent = finding.path?.length ? finding.path.join(" -> ") : finding.node || "";
+  item.append(title, description, path);
+  if (finding.partial) {
+    const partial = document.createElement("div");
+    partial.className = "finding-partial";
+    partial.textContent = finding.partial_note || "Computed from partial transfer data.";
+    item.append(partial);
+  }
+  return item;
+}
+
+/** The rules that ran and produced nothing, with the condition that stopped them. */
+function declinedRules(declined) {
+  const section = document.createElement("section");
+  section.className = "declined-rules";
+  const heading = document.createElement("h3");
+  heading.textContent = "Also checked, no finding";
+  section.append(heading);
+  declined.forEach((outcome) => {
     const item = document.createElement("article");
-    item.className = `finding ${finding.severity}`;
+    item.className = "declined-rule";
     const title = document.createElement("strong");
-    const wallet = finding.node ? ` - ${shortAddress(finding.node)}` : "";
-    title.textContent = `${titleCase(finding.type)} - ${finding.severity}${wallet}`;
-    const description = document.createElement("div");
-    description.textContent = finding.description;
-    const path = document.createElement("code");
-    path.textContent = finding.path?.length ? finding.path.join(" -> ") : finding.node || "";
-    item.append(title, description, path);
-    if (finding.partial) {
-      const partial = document.createElement("div");
-      partial.className = "finding-partial";
-      partial.textContent = finding.partial_note || "Computed from partial transfer data.";
-      item.append(partial);
-    }
-    return item;
-  }));
+    title.textContent = titleCase(outcome.rule);
+    const why = document.createElement("div");
+    why.textContent = outcome.note;
+    item.append(title, why);
+    section.append(item);
+  });
+  return section;
 }
 
 function renderWarnings(warnings) {
