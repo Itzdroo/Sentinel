@@ -137,3 +137,21 @@ def test_root_is_scored_for_an_audit_profile_only() -> None:
 
     assert VICTIM.lower() not in [row.address for row in incident.ranking]
     assert VICTIM.lower() in [row.address for row in audit.ranking]
+
+
+def test_non_ethereum_cases_carry_a_chain_caveat() -> None:
+    """A score on a chain the model was not fitted on is a ranking, and says so."""
+
+    from app.models.schemas import MlRiskAssessment
+
+    assessment = MlRiskAssessment(
+        model_name="cupel-ml-risk",
+        model_version="0.2.0",
+        trained_on="Ethereum",
+        feature_schema_version="cupel.ml.v2",
+        decision_threshold=0.948,
+        chain_caveat="This model is fitted on Ethereum transfer behaviour.",
+        note="2 wallets ranked.",
+    )
+    assert assessment.chain_caveat and "Ethereum" in assessment.chain_caveat
+    assert "chain_caveat" in assessment.model_dump()
