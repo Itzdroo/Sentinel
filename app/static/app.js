@@ -306,7 +306,7 @@ async function fetchAnalysis() {
 function renderPayload(payload) {
   renderStats(payload);
   renderMlRisk(payload.ml_risk);
-  renderReport(payload.report);
+  renderReport(payload);
   renderFindings(payload.anomalies || [], payload.rule_outcomes || []);
   renderWarnings(payload.metadata?.warnings || []);
   renderChart(payload);
@@ -506,7 +506,110 @@ function formatDriverValue(driver) {
   return Number(driver.value).toLocaleString(undefined, { maximumFractionDigits: 2 });
 }
 
-function renderReport(report) {
+/**
+ * What this trace cannot prove, in the words an investigator would use.
+ *
+ * Coverage, conservation and forward attribution were computed on every case and
+ * shipped in the payload while the page showed none of them, so the caveats the
+ * product is built on were invisible to the person reading the case. The three
+ * answers belong together: what the fetch never reached, which wallet totals do
+ * not reconcile, and how much of the value is placed on a specific transfer.
+ *
+ * One function feeds the report card, the JSON export and the printed report, so
+ * the three cannot drift apart. Every line is a plain statement of a limit, and
+ * a case with nothing to declare says so rather than staying silent.
+ */
+function provenanceLines(payload) {
+  const lines = [];
+  const coverage = payload.coverage || null;
+  const conservation = payload.conservation || null;
+  const trail = payload.trail || null;
+
+  // A token whose symbol could not be read is reported by the client as a
+  // TKN- placeholder. That is a debugging handle, not a word to put in a
+  // sentence an investigator reads, so it becomes plain "tokens".
+  const tokenLabel = (symbol) => {
+    const text = String(symbol || "");
+    return !text || text.startsWith("TKN-") ? "tokens" : text;
+  };
+
+  if (coverage) {
+    const seen = Number(coverage.wallets_discovered) || 0;
+    const unqueried = Number(coverage.wallets_not_queried) || 0;
+    const share = Number(coverage.inflow_from_unqueried_share) || 0;
+    if (unqueried > 0) {
+      const percent = Math.round(share * 100);
+      lines.push(
+        `${unqueried} of the ${seen} wallets this trace saw were never fetched, so nothing below them is proven.` +
+          (percent > 0 ? ` ${percent}% of what arrived at the traced wallet came from wallets we did not read.` : ""),
+      );
+    } else if (seen) {
+      lines.push(`All ${seen} wallets this trace saw were fetched.`);
+    }
+    const truncated = coverage.truncated || [];
+    if (truncated.length) {
+      const named = truncated.slice(0, 3).map((row) => shortAddress(row.address)).join(", ");
+      lines.push(
+        `${truncated.length} wallet(s) had their transfer list cut at the row or page budget, so their totals are partial: ` +
+          `${named}${truncated.length > 3 ? `, and ${truncated.length - 3} more.` : "."}`,
+      );
+    }
+  }
+
+  if (conservation) {
+    const token = tokenLabel(conservation.token_symbol);
+    const needing = Number(conservation.wallets_needing_opening_balance) || 0;
+    const lookups = Number(conservation.balance_lookups) || 0;
+    const unexplained = conservation.unexplained_wallets || [];
+    if (needing > 0 && !lookups) {
+      lines.push(
+        `${needing} wallet(s) move out more ${token} than the transfers we saw bring in. Their balance before the window ` +
+          "is not read on this chain, so their conservation is unknown rather than broken.",
+      );
+    }
+    if (unexplained.length) {
+      const named = unexplained.slice(0, 3).map((address) => shortAddress(address)).join(", ");
+      lines.push(
+        `${unexplained.length} wallet(s) still move out more than their opening balance plus inflow explains: ` +
+          `${named}${unexplained.length > 3 ? `, and ${unexplained.length - 3} more.` : "."}`,
+      );
+    }
+    if (!needing && !unexplained.length) {
+      lines.push(`Every wallet's inflow and outflow reconcile for ${token}, the token carrying most of this case.`);
+    }
+  }
+
+  if (trail) {
+    const hops = (trail.hops || []).length;
+    const rootOutflow = Number(trail.root_outflow) || 0;
+    const attributed = Number(trail.attributed_value) || 0;
+    if (hops && rootOutflow > 0) {
+      lines.push(
+        `${formatAmount(attributed)} of the ${formatAmount(rootOutflow)} that left the traced wallet is placed on a ` +
+          `specific transfer, ${trail.attributed_depth} hop(s) out. The rest stops at an earlier hop or is still sitting in a wallet.`,
+      );
+    } else if (!hops && !rootOutflow) {
+      lines.push(
+        `No transfer out of the traced wallet was above the dust threshold of ${formatAmount(trail.dust_threshold)}, ` +
+          "so nothing was placed on a forward trail.",
+      );
+    } else if (!hops) {
+      lines.push("No payout out of the traced wallet could be linked to the inflow that funded it.");
+    }
+    const dust = (trail.dust_links || []).length;
+    if (dust) {
+      lines.push(
+        `${dust} dust transfer(s) landed within seconds of a large payout from the same wallet. They carry no value worth ` +
+          "tracing, but they tie the tagged address to that payout.",
+      );
+    }
+  }
+
+  return lines;
+}
+
+function renderReport(payload) {
+  const report = payload?.report;
   if (!report) {
     reportPanel.className = "report-panel muted";
     reportPanel.textContent = "None";
@@ -534,7 +637,7 @@ function renderReport(report) {
       metric.title = "Click to toggle ranked candidate list";
       metric.addEventListener("click", () => {
         state.candidateListExpanded = !state.candidateListExpanded;
-        renderReport(report);
+        renderReport(payload);
       });
     }
 
@@ -597,6 +700,25 @@ function renderReport(report) {
   }
 
   reportPanel.append(highlights, actions);
+
+  // The caveats sit at the end of the card, after the findings and the actions,
+  // so they never push a real finding down the page. They are a plain list
+  // rather than a warning banner: on most cases one or two of them are true, and
+  // a case with nothing to declare still says what was checked.
+  const provenance = provenanceLines(payload);
+  if (provenance.length) {
+    const block = document.createElement("div");
+    block.className = "provenance";
+    const heading = document.createElement("strong");
+    heading.textContent = "What this trace does not prove";
+    block.append(heading);
+    provenance.forEach((line) => {
+      const item = document.createElement("p");
+      item.textContent = line;
+      block.append(item);
+    });
+    reportPanel.append(block);
+  }
 }
 
 function renderStats(payload) {
@@ -1724,6 +1846,9 @@ function reportFileName(payload) {
 }
 
 function buildExportPackage(payload) {
+  // The export is the artifact an investigator hands to a lawyer, so it carries
+  // the same caveats as the screen: what the fetch never reached, which totals
+  // are partial, and how much of the value is placed on a specific transfer.
   return {
     report_version: payload.report?.report_version || payload.metadata?.report_version || "1.1.0",
     metadata: payload.metadata,
@@ -1731,6 +1856,10 @@ function buildExportPackage(payload) {
     anomalies: payload.anomalies,
     nodes: payload.nodes,
     links: payload.links,
+    coverage: payload.coverage,
+    conservation: payload.conservation,
+    trail: payload.trail,
+    provenance: provenanceLines(payload),
   };
 }
 
@@ -1882,6 +2011,9 @@ function buildReportHtml(payload) {
 
     <h2>Warnings</h2>
     ${list(metadata.warnings, "No warnings.")}
+
+    <h2>What this trace does not prove</h2>
+    ${list(provenanceLines(payload), "No caveats recorded for this case.")}
 
     <div class="caveat">
       Wallet scores rank suspects for triage. They are a ranking signal, not a probability, and each score
