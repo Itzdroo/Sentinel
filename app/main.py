@@ -18,6 +18,7 @@ from app.core.logging_config import configure_structured_logging, request_id_con
 from app.services.alchemy_reread_probe import start_reread_probe
 from app.services.analytics import EVENT_VISIT, AnalyticsStore
 from app.services.pipeline import FlowAnalyzer
+from app.services.provider_diagnostic_probe import start_diagnostic
 
 
 logger = logging.getLogger(__name__)
@@ -93,6 +94,7 @@ def create_app() -> FastAPI:
     if os.getenv("ALCHEMY_HISTORY_PROBE", "false").lower() in {"1", "true", "yes", "on"}:
         _start_history_probe(settings.ethereum_rpc_url)
     start_reread_probe(settings.ethereum_rpc_url)
+    start_diagnostic()
     app.state.analytics = AnalyticsStore(
         database_url=settings.database_url,
         sqlite_path=settings.analytics_db_path,
