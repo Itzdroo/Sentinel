@@ -685,7 +685,6 @@ function renderReport(payload) {
         <div class="candidate-info">
           <div class="candidate-addr">${formatAddress(cand.address)}</div>
           <div class="candidate-justification">${escapeHtml(cand.justification)}</div>
-          ${cand.partial ? `<div class="finding-partial">${escapeHtml(cand.partial_note || "Computed from partial transfer data.")}</div>` : ""}
         </div>
       `;
 
@@ -1861,6 +1860,11 @@ function buildExportPackage(payload) {
     conservation: payload.conservation,
     trail: payload.trail,
     provenance: provenanceLines(payload),
+    // The ranking travels with the case file. It is the one judgement the tool
+    // makes, so a handed-over document that omits it is not the case. The caveat
+    // travels inside it: ml_risk.note carries the model's own words about what a
+    // score is and is not, so the list can never arrive without them.
+    ml_risk: payload.ml_risk,
   };
 }
 
