@@ -19,21 +19,24 @@ produced it (the API returns the top drivers per wallet).
 
 | Feature | Weight |
 | --- | --- |
-| number of transfers (`activity_volume`) | -0.901 |
-| share of counterparties that sent and received (`roundtrip_ratio`) | -1.420 |
-| share of counterparties that only sent (`sender_only_share`) | -0.582 |
+| unique counterparties (`counterparty_breadth`) | +3.433 |
+| distinct tokens moved (`token_breadth`) | -1.927 |
+| number of transfers (`activity_volume`) | -1.113 |
+| share of transfers inside one short window (`burst_ratio`) | +1.088 |
+| value kept vs value moved (`value_retention`) | +1.054 |
+| same-block in and out (`same_block_ratio`) | +0.731 |
 
-Intercept +0.936. Features the selection step rejected carry weight 0 and are
+Intercept +0.219. Features the selection step rejected carry weight 0 and are
 kept in the artifact only so the vector stays aligned with the app.
 
 ## What it was trained on
 
-196 wallets from the ScamSniffer public scam/phishing address blacklist against 99 ordinary externally owned wallets sampled from Ethereum blocks inside those scam wallets' own active periods, with public transfer histories read from the Blockscout API.
+147 wallets from the ScamSniffer public scam/phishing address blacklist against 135 ordinary externally owned wallets sampled from token holder lists and censored block participants, with public transfer histories read from the Blockscout API.
 
-- 196 scam/phishing wallets (ScamSniffer public blacklist, sampled with a fixed seed)
-- 99 ordinary externally owned wallets, era-matched: each one taken from
-  a block inside a sampled scam wallet's own active period, excluding contracts, named entities
-  and anything on a known list.
+- 147 scam/phishing wallets (ScamSniffer public blacklist, sampled with a fixed seed)
+- 135 ordinary externally owned wallets: token holders sampled away from the
+  exchange-heavy top of each list, plus block participants whose history the fetch page cap
+  cut short, matched to the scam class's activity spread.
 - Every feature is rebuilt from the wallet's public ERC-20 transfer history (Blockscout API), so
   anyone can rerun the pipeline.
 
@@ -61,18 +64,27 @@ Cross-validated ROC AUC on the training half while choosing features and L2: 0.9
 Bands: **high** at score >= 0.948, **medium** at score >= 0.856.
 
 **The activity control is the point.** `scripts/ml/diagnose.py` scores the transfer count on its own
-at 0.455 ROC AUC on the same holdout, and the model inside four activity bands averages 0.868
-(0.795 / 0.848 / 0.929 / 0.900). So the separation is not activity level wearing a different name,
-which is what the two earlier versions were.
+on the same holdout, and then the model inside four activity bands. So the separation is not activity
+level wearing a different name, which is what the two earlier versions were.
+
+<!-- generated:activity_control -->
+| Activity control | Value |
+| --- | --- |
+| ROC AUC of transfer count on its own | 0.455 |
+| Model ROC AUC inside the activity bands | 0.868 |
+| Band by band | 0.795 / 0.848 / 0.929 / 0.900 |
+<!-- /generated:activity_control -->
+
+Regenerate: `python scripts/ml/diagnose.py --write-card`.
 
 **What is still wrong with it.** The negative class is one population: wallets that hold a token. The
-strongest feature is value retained versus value moved, and a legitimate wallet that moves value
-straight through - a trader, a payment processor, a bridge user - will look like a scam wallet to
-this model. That is a false-positive risk stated plainly, not a caveat to bury. The score ranks
+heaviest feature is the number of unique counterparties a wallet touches, and a legitimate wallet
+that moves value on behalf of many people - a payment processor, an exchange hot wallet, a bridge
+user - will look like a scam wallet to this model. That is a false-positive risk stated plainly, not a caveat to bury. The score ranks
 wallets for a human to look at; it does not decide anything.
 
-**Not yet done.** No external source has been used to test it (Etherscan hack tags and OFAC sanctions
-are fetched and waiting), and 40 ordinary wallets in a holdout is still a small sample.
+**Not yet done.** The external sets are scored but were never used to fit the model or to set its
+bands, and 40 ordinary wallets in a holdout is still a small sample.
 
 ## External validation: two sources the model never saw
 
@@ -80,12 +92,16 @@ are fetched and waiting), and 40 ordinary wallets in a holdout is still a small 
 that were produced by other processes entirely. This is the test a claim has to survive, because a
 model can separate its own holdout and still know nothing transferable.
 
+<!-- generated:external_validation -->
 | Set | Wallets | Mean score | Share in high band | Share in medium band |
 | --- | --- | --- | --- | --- |
 | Holdout scam wallets | 44 | 0.753 | 0.432 | 0.591 |
 | Holdout ordinary wallets | 40 | 0.253 | 0.025 | 0.050 |
 | Etherscan "Hack Alert" tags | 78 | 0.772 | 0.282 | 0.500 |
 | OFAC sanctioned addresses | 61 | 0.576 | 0.230 | 0.344 |
+<!-- /generated:external_validation -->
+
+Regenerate: `python scripts/ml/evaluate.py --write-card`.
 
 Read against the ordinary-wallet column, the model puts Etherscan's hack-tagged wallets in its high
 band about eleven times as often as it puts ordinary wallets there, and OFAC-sanctioned addresses
@@ -103,12 +119,16 @@ them as high as its training positives would be suspicious, not impressive.
 `scripts/ml/compare_models.py` fits the same rows with the same split and reports the alternatives.
 Holdout of 84 wallets:
 
+<!-- generated:tree_comparison -->
 | Model | ROC AUC | PR AUC | Precision at 25 | Per-wallet explanation |
 | --- | --- | --- | --- | --- |
 | Logistic (shipped) | 0.872 | 0.905 | 0.920 | exact: intercept plus one term per feature |
 | LightGBM, depth 2 | 0.921 | 0.927 | 0.960 | SHAP additive, exact for the trees |
 | LightGBM, depth 3 | 0.923 | 0.928 | 0.960 | SHAP additive, exact for the trees |
 | Random forest | 0.910 | 0.913 | 0.920 | feature importances only, nothing per wallet |
+<!-- /generated:tree_comparison -->
+
+Regenerate: `python scripts/ml/compare_models.py --write-card`.
 
 The boosted trees are ahead by about 0.05 ROC AUC, which on a holdout of 84 wallets is a couple of
 wallets either way, not a settled difference. The shipped model stays logistic for one reason: an
@@ -124,7 +144,7 @@ belongs to Dhruv, not to a pipeline default.
 - **The negative class is assumed benign, not verified.** An ordinary wallet sampled from a
   block is only "not on any list we hold". Some of them will be unreported scam wallets, which
   makes the measured separation pessimistic rather than optimistic, but it is not a clean label.
-- **The sample is small.** 295 wallets, 89 of them held out. A confidence
+- **The sample is small.** 282 labelled wallets, 84 of them held out. A confidence
   interval on a holdout of that size is wide; treat differences smaller than a few points as noise.
 - **Class balance is artificial.** The model was fitted on roughly one scam wallet per ordinary
   wallet. Real cases are overwhelmingly ordinary wallets, so the raw score overstates risk.
@@ -133,6 +153,18 @@ belongs to Dhruv, not to a pipeline default.
   and log counts, which keeps them comparable, but a five-block case window is not a 100-transfer
   history. Before these scores are used to compare wallets across cases, the features need
   recomputing inside a short block window and the ranking re-checked there.
+- **The rows behind this table are not in the repository.** They were fetched from Blockscout during
+  the 15 December build into a temporary directory that no longer exists, so 0.872 is this artifact
+  measured once on that sample and cannot be recomputed from the repository. Every build from now on
+  is published under `app/data/ml/build/` and pinned by sha256 in `build-manifest.json`, together with
+  the label file hashes, the sampling seed and the row counts, so the next published number can be
+  regenerated offline by anyone holding the repo. This table predates that change.
+- **The external sets are budget-limited samples, not the whole lists.** On 17 December the label
+  lists held 3,088 Etherscan hack-alert addresses and 123 OFAC-sanctioned ones; `scripts/ml/dataset.py`
+  samples 150 and 200 of them and fetches histories inside a 90-second budget, keeping only wallets
+  whose history the page cap did not cut short. So the 78 and 61 wallets scored above are what the
+  budget allowed that day, not the size of either list, and a larger budget or a different seed
+  would move those rows.
 - **No Cupel case has ever been used for training.** There are no solved cases yet. When there
   are, they get a separate evaluation, not a silent retrain.
 
@@ -151,6 +183,7 @@ Production clamps every analysis to `MAX_BLOCK_RANGE` blocks (5 by default), so 
 scoring a five-block slice of each wallet a case traces. The shipped artifact scored at several slice
 widths, on identical wallets and an identical holdout (147 wallets, 69 scam), only the width changing:
 
+<!-- generated:window_sweep -->
 | Scoring view | ROC AUC | PR AUC | scam in high band | ordinary in high band |
 | --- | --- | --- | --- | --- |
 | 5 blocks (deployed default) | 0.5543 | 0.5755 | 42.0% | 17.9% |
@@ -158,6 +191,9 @@ widths, on identical wallets and an identical holdout (147 wallets, 69 scam), on
 | 100 blocks | 0.7755 | 0.7760 | 36.2% | 3.8% |
 | 30,000 blocks | 0.9014 | 0.8399 | 39.1% | 3.8% |
 | widened history (2 pages) | 0.9469 | 0.9217 | 44.9% | 1.3% |
+<!-- /generated:window_sweep -->
+
+Regenerate: no script yet. These rows come from the block-width sweep recorded on 16 December, so this section is marked generated to keep it from being edited by hand, but it needs a producer script before the numbers can be called reproducible.
 
 At the deployed cap the ranking is barely better than chance, the high band fires on 17.9% of ordinary
 wallets, and more than half of scam wallets never reach it. At the widened view the same artifact ranks

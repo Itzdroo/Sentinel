@@ -275,6 +275,16 @@ class MlRiskDriver(BaseModel):
     direction: Literal["raises", "lowers"]
 
 
+class MlFlowShare(BaseModel):
+    """How much of one token's traced flow a wallet carries."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    token: str
+    token_address: str
+    share: float = Field(ge=0.0, le=1.0)
+
+
 class MlWalletRisk(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -283,6 +293,17 @@ class MlWalletRisk(BaseModel):
     score: float = Field(ge=0.0, le=1.0)
     band: Literal["low", "medium", "high"]
     hops_from_exit_hop: int | None = Field(default=None, ge=1)
+    discovered: bool = False
+    # Largest single-token share of the traced flow, for ordering. It is a share of
+    # that token's flow, not of the case, so it is never shown without its token.
+    flow_share: float | None = Field(default=None, ge=0.0, le=1.0)
+    # The token the headline share was measured in, so it reads as "100% of USDT
+    # flow". Optional: a client that does not have it falls back to a bare share.
+    flow_token: str | None = None
+    # Share of the traced flow weighted by how much of the case each token accounts
+    # for. This is the ordering key for the discovery section.
+    flow_weight: float | None = Field(default=None, ge=0.0, le=1.0)
+    flow_by_token: list["MlFlowShare"] = Field(default_factory=list)
     drivers: list[MlRiskDriver] = Field(default_factory=list)
     evidence_tx_hashes: list[str] = Field(default_factory=list)
     explanation: str
@@ -300,7 +321,18 @@ class MlRiskAssessment(BaseModel):
     decision_threshold: float = Field(ge=0.0, le=1.0)
     exit_hop: ExitHop | None = None
     ranking: list[MlWalletRisk] = Field(default_factory=list)
+    # Traced wallets scored for the risk ranking. Discovered wallets are counted
+    # separately, so the two always add up and neither hides the other.
     wallets_scored: int = Field(default=0, ge=0)
+    discovered_wallets: int = Field(default=0, ge=0)
+    # Three or four sentences a non-specialist can read, composed from the facts above
+    # rather than written: every clause restates a number already in this assessment.
+    plain_summary: str | None = None
+    # Discovered wallets are about flow, not risk, so they are not sorted as if they
+    # were candidates for the same list: the traced ranking stays risk-ordered and
+    # this one is ordered by share of the traced flow.
+    discovery_ranking: list[MlWalletRisk] = Field(default_factory=list)
+    discovery_note: str | None = None
     note: str
 
 

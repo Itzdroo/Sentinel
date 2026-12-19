@@ -31,6 +31,9 @@ class Settings(BaseModel):
     admin_key: str | None = None
     analytics_db_path: Path = Field(default=APP_DIR.parent / "data" / "analytics.sqlite3")
     ml_history_pages: int = Field(default=2, ge=0, le=10)
+    ml_discovery_depth: int = Field(default=2, ge=0, le=4)
+    ml_discovery_wallets: int = Field(default=75, ge=1, le=500)
+    ml_discovery_min_share: float = Field(default=0.01, ge=0.0, lt=1.0)
     analytics_salt: str = Field(default="sentinel-demo-analytics")
 
     @classmethod
@@ -53,5 +56,8 @@ class Settings(BaseModel):
             admin_key=os.getenv("ADMIN_KEY") or None,
             analytics_db_path=Path(os.getenv("ANALYTICS_DB_PATH", str(APP_DIR.parent / "data" / "analytics.sqlite3"))),
             ml_history_pages=int(os.getenv("ML_HISTORY_PAGES", "2")),
+            ml_discovery_depth=int(os.getenv("ML_DISCOVERY_DEPTH", "2")),
+            ml_discovery_wallets=int(os.getenv("ML_DISCOVERY_WALLETS", "75")),
+            ml_discovery_min_share=float(os.getenv("ML_DISCOVERY_MIN_SHARE", "0.01")),
             analytics_salt=os.getenv("ANALYTICS_SALT", "sentinel-demo-analytics"),
         )

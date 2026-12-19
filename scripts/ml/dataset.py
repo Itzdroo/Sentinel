@@ -19,7 +19,9 @@ a label source and a block range.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import random
 import sys
 import time
@@ -34,7 +36,7 @@ from app.services.ml.features import build_profiles  # noqa: E402
 from scripts.ml.blockscout import BlockscoutClient, BlockscoutError  # noqa: E402
 
 LABEL_DIR = ROOT / "app" / "data" / "ml" / "labelled"
-BUILD_DIR = Path("/tmp/cupel-ml-build")
+BUILD_DIR = Path(os.environ.get("CUPEL_ML_BUILD", "/tmp/cupel-ml-build"))
 CACHE_DIR = Path("/tmp/cupel-ml-cache")
 SEED = 20261215
 MIN_TRANSFERS = 4
@@ -90,6 +92,7 @@ def wallet_row(
         "address": address.lower(),
         "label": label,
         "source": source,
+        "retrieved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "transfers": len(events),
         "censored": censored,
         "first_block": profile.first_block,
@@ -120,6 +123,127 @@ class Rows:
 
     def __len__(self) -> int:
         return len(self.seen)
+
+
+MANIFEST = BUILD_DIR / "build-manifest.json"
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
+def label_summary(names: list[str]) -> dict:
+    """What each label file held when this stage ran."""
+
+    summary = {}
+    for name in names:
+        path = LABEL_DIR / f"{name}.json"
+        if not path.exists():
+            continue
+        payload = json.loads(path.read_text())
+        summary[name] = {
+            "file": f"labelled/{name}.json",
+            "count": payload.get("count", len(payload.get("addresses") or [])),
+            "retrieved_at": payload.get("retrieved_at"),
+            "sha256": _sha256(path),
+        }
+    return summary
+
+
+def stage_summary(path: Path) -> dict:
+    """Rows a stage left on disk, and how many of them hit the page cap."""
+
+    rows = 0
+    censored = 0
+    if path.exists():
+        for line in path.read_text().splitlines():
+            if not line.strip():
+                continue
+            rows += 1
+            if json.loads(line).get("censored"):
+                censored += 1
+    return {"file": path.name, "rows": rows, "censored": censored}
+
+
+def write_manifest(
+    stage: str,
+    params: dict,
+    outputs: list[Path],
+    *,
+    labels: tuple[str, ...] = (),
+    path: Path | None = None,
+) -> Path:
+    """Record what a stage built, so a later run can say what changed.
+
+    The sample behind a published metric cannot be reconstructed from the
+    repository alone, because the wallet histories are fetched live. This
+    manifest is the next best thing: the label files and their hashes, the
+    sampling parameters, and how many rows each stage wrote.
+    """
+
+    manifest_path = path or MANIFEST
+    existing = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+    stages = existing.get("stages", {})
+    stages[stage] = {
+        "params": params,
+        "labels": label_summary(list(labels)),
+        "outputs": [stage_summary(output) for output in outputs],
+        "recorded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    payload = {
+        "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "stages": stages,
+    }
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(json.dumps(payload, indent=2) + "\n")
+    return manifest_path
+
+
+PUBLISHED = ROOT / "app" / "data" / "ml" / "build"
+
+
+def publish_build(
+    *,
+    build_dir: Path | None = None,
+    target_dir: Path | None = None,
+    manifest_path: Path | None = None,
+) -> dict:
+    """Copy the finished rows into the repository and pin them by sha256.
+
+    The rows are what a published metric was measured on. Leaving them in /tmp
+    means the number cannot be reproduced offline, so a build that is going to
+    back a claim gets published here and listed in the manifest by hash.
+    """
+
+    source_dir = build_dir or BUILD_DIR
+    target = target_dir or PUBLISHED
+    manifest_file = manifest_path or MANIFEST
+    target.mkdir(parents=True, exist_ok=True)
+
+    published = []
+    for path in sorted(source_dir.glob("*.jsonl")):
+        destination = target / path.name
+        destination.write_bytes(path.read_bytes())
+        summary = stage_summary(destination)
+        published.append(
+            {
+                "file": f"build/{path.name}",
+                "sha256": _sha256(destination),
+                "bytes": destination.stat().st_size,
+                "rows": summary["rows"],
+                "censored": summary["censored"],
+            }
+        )
+
+    manifest = json.loads(manifest_file.read_text()) if manifest_file.exists() else {}
+    manifest["published"] = published
+    manifest["published_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    manifest_file.parent.mkdir(parents=True, exist_ok=True)
+    manifest_file.write_text(json.dumps(manifest, indent=2) + "\n")
+    (target / "build-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    return {"files": published, "manifest": str(manifest_file)}
 
 
 def load_labels(name: str) -> dict:
@@ -318,23 +442,59 @@ def build_external(client: BlockscoutClient, budget: float) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--stage", choices=["positives", "negatives", "holders", "external"], required=True)
+    parser.add_argument(
+        "--stage",
+        choices=["positives", "negatives", "holders", "external", "publish"],
+        required=True,
+    )
     parser.add_argument("--wanted", type=int, default=320)
     parser.add_argument("--budget-seconds", type=float, default=90.0)
     parser.add_argument("--pause", type=float, default=0.25)
     parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args()
 
+    if args.stage == "publish":
+        print(json.dumps(publish_build(), indent=2))
+        return
+
     args_workers[0] = max(1, args.workers)
     client = BlockscoutClient(CACHE_DIR / "blockscout", pause=args.pause)
+    params = {
+        "seed": SEED,
+        "wanted": args.wanted,
+        "budget_seconds": args.budget_seconds,
+        "workers": args.workers,
+        "pause": args.pause,
+        "min_transfers": MIN_TRANSFERS,
+        "max_pages": MAX_PAGES,
+    }
     if args.stage == "positives":
         build_positives(client, Rows(BUILD_DIR / "positives.jsonl"), args.wanted, args.budget_seconds)
+        manifest = write_manifest(
+            "positives", params, [BUILD_DIR / "positives.jsonl"], labels=("scamsniffer",)
+        )
     elif args.stage == "negatives":
         build_negatives(client, Rows(BUILD_DIR / "negatives.jsonl"), args.wanted, args.budget_seconds)
+        manifest = write_manifest(
+            "negatives", params, [BUILD_DIR / "negatives.jsonl"], labels=("scamsniffer",)
+        )
     elif args.stage == "holders":
         build_holders(client, Rows(BUILD_DIR / "negatives-holders.jsonl"), args.wanted, args.budget_seconds)
+        manifest = write_manifest(
+            "holders", params, [BUILD_DIR / "negatives-holders.jsonl"], labels=()
+        )
     else:
         build_external(client, args.budget_seconds)
+        manifest = write_manifest(
+            "external",
+            {**params, "wanted_by_source": {"etherscan_hack_alerts": 150, "ofac_sanctions": 200}},
+            [
+                BUILD_DIR / "external-etherscan_hack_alerts.jsonl",
+                BUILD_DIR / "external-ofac_sanctions.jsonl",
+            ],
+            labels=("etherscan_hack_alerts", "ofac_sanctions"),
+        )
+    print(f"manifest: {manifest}")
 
 
 if __name__ == "__main__":

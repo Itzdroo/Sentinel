@@ -6,6 +6,8 @@ import time
 from pathlib import Path
 
 from app.core.chains import get_chain_config
+from app.services.plain_text import block as fmt_block
+from app.services.plain_text import count as fmt_count
 from app.models.schemas import (
     ComplaintPackage,
     ExchangeTouchpoint,
@@ -155,7 +157,9 @@ def build_complaint_package(
     ]
     if freeze_requests:
         recommended_actions.append(
-            f"Send the attached freeze request(s) to the {len(freeze_requests)} exchange/custodian compliance team(s) immediately; speed matters more than completeness."
+            "Send the attached freeze requests to the "
+            f"{fmt_count(len(freeze_requests), 'exchange or custodian compliance team', plural='exchange and custodian compliance teams')} "
+            "immediately; speed matters more than completeness."
         )
     if suspected:
         recommended_actions.append(
@@ -221,8 +225,8 @@ def _build_freeze_request(
         + "\nTransaction evidence:\n"
         + ("\n".join(f"  - {tx}" for tx in tx_hashes) if tx_hashes else "  - see attached case report")
         + "\n\nRequested actions:\n"
-        "1. Immediately freeze funds in the account(s) associated with the address above.\n"
-        "2. Preserve KYC records, withdrawal logs and IP/device logs for the associated account(s), for disclosure upon lawful request.\n"
+        "1. Immediately freeze funds in the accounts associated with the address above.\n"
+        "2. Preserve KYC records, withdrawal logs and IP/device logs for those accounts, for disclosure upon lawful request.\n"
         "3. Confirm receipt of this request and assign a case number.\n\n"
         f"Reference: {reference}\nComplainant: {complainant}\n\n"
         "This request is generated from a blockchain tracing report; verify all details against your own records."
@@ -245,11 +249,13 @@ def _plain_language_summary(
 ) -> list[str]:
     md = payload.metadata
     lines = [
-        f"This report traces the wallet {md.target} on {chain_name}, covering blocks {md.from_block} to {md.to_block}.",
-        f"The analysis decoded {md.decoded_event_count} token/NFT transfers and mapped {md.graph_node_count} wallets and {md.graph_link_count} transfers between them.",
+        f"This report traces the wallet {md.target} on {chain_name}, covering blocks "
+        f"{fmt_block(md.from_block)} to {fmt_block(md.to_block)}.",
+        f"The analysis decoded {fmt_count(md.decoded_event_count, 'token or NFT transfer')} and mapped "
+        f"{fmt_count(md.graph_node_count, 'wallet')} and {fmt_count(md.graph_link_count, 'transfer')} between them.",
     ]
     if payload.anomalies:
-        lines.append(f"{len(payload.anomalies)} suspicious pattern(s) were flagged:")
+        lines.append(f"{fmt_count(len(payload.anomalies), 'suspicious pattern')} were flagged:")
         for finding in payload.anomalies[:5]:
             lines.append(f"- {finding.type.replace('_', ' ')} ({finding.severity}): {finding.description}.")
     else:
@@ -263,6 +269,11 @@ def _plain_language_summary(
     else:
         lines.append("No exchange or custodian wallets were identified in this window; widen the block range or trace depth if funds are still moving.")
     if suspected:
-        lines.append(f"{len(suspected)} wallet(s) are listed as suspects and should be watched for further movement.")
-    lines.append("Next step: attach this summary and the transaction timeline to the official complaint, and send the freeze request(s) without delay.")
+        lines.append(
+            f"{fmt_count(len(suspected), 'wallet')} listed as suspects should be watched for further movement."
+        )
+    lines.append(
+        "Next step: attach this summary and the transaction timeline to the official complaint, and send "
+        "the freeze requests without delay."
+    )
     return lines

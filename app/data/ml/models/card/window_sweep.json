@@ -1,0 +1,40 @@
+{
+  "generated_from": "no producer script yet: transcribed from the block-width sweep recorded 2026-12-16; needs a script before it can be called generated",
+  "rows": [
+    {
+      "view": "5 blocks (deployed default)",
+      "roc_auc": 0.5543,
+      "pr_auc": 0.5755,
+      "scam_high_band": 0.42,
+      "ordinary_high_band": 0.179
+    },
+    {
+      "view": "20 blocks",
+      "roc_auc": 0.6661,
+      "pr_auc": 0.6784,
+      "scam_high_band": 0.362,
+      "ordinary_high_band": 0.128
+    },
+    {
+      "view": "100 blocks",
+      "roc_auc": 0.7755,
+      "pr_auc": 0.776,
+      "scam_high_band": 0.362,
+      "ordinary_high_band": 0.038
+    },
+    {
+      "view": "30,000 blocks",
+      "roc_auc": 0.9014,
+      "pr_auc": 0.8399,
+      "scam_high_band": 0.391,
+      "ordinary_high_band": 0.038
+    },
+    {
+      "view": "widened history (2 pages)",
+      "roc_auc": 0.9469,
+      "pr_auc": 0.9217,
+      "scam_high_band": 0.449,
+      "ordinary_high_band": 0.013
+    }
+  ]
+}

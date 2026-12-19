@@ -17,6 +17,7 @@ Run after ``dataset.py`` has built the rows.
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -83,6 +84,13 @@ def fit_and_score(positives: list[dict], negatives: list[dict], *, matched: bool
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--write-card",
+        action="store_true",
+        help="rewrite the activity-control table in MODEL_CARD.md from these numbers",
+    )
+    args = parser.parse_args()
     positives = [row for row in load_rows([BUILD_DIR / "positives.jsonl"]) if not row.get("censored")]
     negatives = [
         row
@@ -90,8 +98,22 @@ def main() -> None:
         if not row.get("censored")
     ]
     print(f"uncensored rows: {len(positives)} positives, {len(negatives)} negatives")
-    print(json.dumps({"raw": fit_and_score(positives, negatives, matched=False)}, indent=2))
-    print(json.dumps({"matched": fit_and_score(positives, negatives, matched=True)}, indent=2))
+    raw = fit_and_score(positives, negatives, matched=False)
+    matched = fit_and_score(positives, negatives, matched=True)
+    print(json.dumps({"raw": raw}, indent=2))
+    print(json.dumps({"matched": matched}, indent=2))
+    if args.write_card:
+        from scripts.ml import card_tables
+
+        path = card_tables.write(
+            "activity_control",
+            {
+                "activity_only_roc_auc": matched["activity_only_roc_auc"],
+                "within_activity_mean": matched["within_activity_mean"],
+                "within_activity_band_auc": matched["within_activity_band_auc"],
+            },
+        )
+        print(f"wrote {path} and the activity-control table in the model card")
 
 
 if __name__ == "__main__":

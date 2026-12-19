@@ -4,6 +4,7 @@ from collections.abc import Iterable
 
 import networkx as nx
 
+from app.services.plain_text import block as fmt_block
 from app.models.schemas import AnomalyFinding, AnalysisMetadata, GraphLink, GraphNode, SankeyPayload, UseCaseReport
 
 
@@ -208,7 +209,7 @@ def add_tx_node(
         tags=["transaction", "cctv"],
         risk_score=0.25,
         tx_hashes=[str(transfer["tx_hash"])],
-        report_hint=f"Tx {short_tx_hash(str(transfer['tx_hash']))} at block {block_number}",
+        report_hint=f"Tx {short_tx_hash(str(transfer['tx_hash']))} at block {fmt_block(block_number)}",
     )
 
 

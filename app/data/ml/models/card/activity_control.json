@@ -1,0 +1,11 @@
+{
+  "generated_from": "transcribed from the model card on 2026-12-16 because the labelled dataset is not in the repo; rerun scripts/ml/diagnose.py --write-card to refresh",
+  "activity_only_roc_auc": 0.455,
+  "within_activity_mean": 0.868,
+  "within_activity_band_auc": [
+    0.795,
+    0.848,
+    0.929,
+    0.9
+  ]
+}

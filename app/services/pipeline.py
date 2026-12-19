@@ -20,7 +20,10 @@ from app.services.feature_store import FeatureStore
 from app.services.graph_builder import GraphConstructionFactory
 from app.services.heuristics import ForensicsHeuristicsEngine
 from app.services.ml import MlRiskEngine
+from app.services.plain_text import amount as fmt_amount
+from app.services.plain_text import at_block
 from app.services.wallet_history import HistoryBudget, WalletHistoryCache, WalletHistoryProvider
+from app.services.discovery import DiscoveryBudget, ExpansionDiscovery
 from app.services.ingestion import IngestionEngine
 from app.services.persistence import AnalysisCache, provider_fingerprint
 from app.services.reporting import UseCaseReportBuilder
@@ -49,6 +52,14 @@ class FlowAnalyzer:
         self.wallet_history = WalletHistoryProvider(
             WalletHistoryCache(APP_DIR.parent / "data" / "wallet_history.sqlite3"),
             budget=HistoryBudget(pages=self.settings.ml_history_pages),
+        )
+        self.discovery = ExpansionDiscovery(
+            self.wallet_history,
+            budget=DiscoveryBudget(
+                depth=self.settings.ml_discovery_depth,
+                wallets=self.settings.ml_discovery_wallets,
+                min_share=self.settings.ml_discovery_min_share,
+            ),
         )
         self.report_builder = UseCaseReportBuilder()
         self.serializer = D3PayloadSerializer()
@@ -170,13 +181,23 @@ class FlowAnalyzer:
             },
             narrow_block_window=request.narrow_block_window,
             history_provider=self.wallet_history,
+            discovery=self.discovery,
         )
         if payload.ml_risk and payload.ml_risk.exit_hop:
             hop = payload.ml_risk.exit_hop
+            stamp = next(
+                (
+                    event.block_timestamp
+                    for event in decoded_events
+                    if event.tx_hash == hop.tx_hash and event.block_timestamp
+                ),
+                None,
+            )
             report.highlights.insert(
                 0,
-                f"Funds first left the traced wallet to {hop.address} at block {hop.block_number} "
-                f"({hop.amount:g} {hop.token_symbol}); the ranking below starts from that hop.",
+                f"Funds first left the traced wallet to {hop.address} "
+                f"{at_block(hop.block_number, stamp)} "
+                f"({fmt_amount(hop.amount)} {hop.token_symbol}); the ranking below starts from that hop.",
             )
         if self.settings.cache_enabled and request.use_cache:
             self.cache.set(request, payload, provider_fingerprint=fingerprint)
