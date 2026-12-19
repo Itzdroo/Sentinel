@@ -87,7 +87,7 @@ That address was named in a public Chainabuse report of an advance-fee fraud; th
 The shipped model (`app/data/ml/risk_model.json`, version 0.2.0, trained 2026-12-15) is a logistic model over wallet behaviour. It is a ranking signal, not a probability, and the app prints that line next to every ranked list.
 
 - Trained on 147 wallets from the public ScamSniffer scam and phishing blacklist against 135 ordinary wallets whose activity spread was matched to theirs, rebuilt from public Blockscout transfer history.
-- Held-out ROC AUC 0.872, PR AUC 0.904, on 84 held-out wallets. Full metrics and the limits in [`app/data/ml/MODEL_CARD.md`](app/data/ml/MODEL_CARD.md).
+- Held-out ROC AUC 0.872, PR AUC 0.904, on 84 held-out wallets (44 scam, 40 ordinary), scored on each wallet's own fetched transfer history rather than on a case's short block window. Full metrics and the limits in [`app/data/ml/MODEL_CARD.md`](app/data/ml/MODEL_CARD.md).
 - It has been scored against two lists it never saw (Etherscan hack tags, OFAC sanctions) and separates them from ordinary wallets, which is the only evidence so far that it transfers.
 - It will flag a legitimate wallet that moves value straight through, such as a trader or a bridge user, as suspicious. The sample is small and the negative class is assumed benign, not verified.
 - The caveat text ships inside the model artifact, so the API note and the on-screen note always belong to the model that is actually loaded.

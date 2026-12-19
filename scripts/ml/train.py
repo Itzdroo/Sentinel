@@ -212,13 +212,15 @@ def main() -> None:
         "bands": {"high": round(high_band, 6), "medium": round(medium_band, 6)},
         "trained_on": (
             f"{positives} wallets from the ScamSniffer public scam/phishing address blacklist against "
-            f"{len(rows) - positives} ordinary externally owned wallets sampled from Ethereum blocks inside "
-            "those scam wallets' own active periods, with public transfer histories read from the Blockscout API."
+            f"{len(rows) - positives} ordinary wallets sampled from token holder lists and matched to the "
+            "scam class's activity spread, with public transfer histories read from the Blockscout API."
         ),
         "caveat": (
-            "Score is a probability fitted on a sampled 1:1 scam-versus-ordinary class balance, not on real "
-            "case prevalence: read it as relative risk, and read the band against the model card's holdout "
-            "figures before calling a wallet high risk."
+            f"Held-out ROC AUC {holdout['roc_auc']:.3f} on {holdout['n']} wallets, scored on each wallet's own "
+            "fetched transfer history rather than a case's short block window. Fitted on a roughly "
+            f"one-to-one scam-to-ordinary class balance ({positives} against {len(rows) - positives}), so the "
+            "score is relative risk, not case prevalence. Ordinary wallets that move value straight through "
+            "can still score like scam wallets: read it as a triage ranking, not a probability."
         ),
         "features": [
             {
