@@ -47,7 +47,9 @@ class AnalyzeRequest(BaseModel):
     from_block: int = Field(ge=0)
     to_block: int | Literal["latest"] = "latest"
     max_depth: int = Field(default=2, ge=0, le=4)
-    narrow_block_window: int = Field(default=2, ge=0, le=100)
+    # A duration, not a block count: 24s is two Ethereum blocks and eight
+    # TRON blocks, which is the point. Converted per chain in one place.
+    narrow_window_seconds: float = Field(default=24.0, ge=0, le=1200)
     analysis_profile: AnalysisProfile = "incident_response"
     chain: str = "ethereum"
     max_total_logs: int | None = Field(default=None, ge=1, le=100_000)
@@ -184,6 +186,29 @@ class AnomalyFinding(BaseModel):
     path: list[str] = Field(default_factory=list)
     tx_hashes: list[str] = Field(default_factory=list)
     evidence: dict[str, Any] = Field(default_factory=dict)
+    # A finding computed from a wallet whose transfer rows were cut is a weaker
+    # claim than one computed from the whole list, and the reader has to see
+    # that on the finding rather than in a payload warning nobody opens.
+    partial: bool = False
+    partial_note: str | None = None
+
+
+class RuleOutcome(BaseModel):
+    """Why a rule produced nothing, or produced less than its conditions allow.
+
+    An empty findings panel looks identical to a clean case. This is the record
+    of what each rule saw and which single condition excluded the rest, so an
+    investigator can tell "nothing happened" from "the rule could not look".
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    rule: str
+    findings: int = 0
+    candidates: int = 0
+    declined_by: str | None = None
+    counts: dict[str, int] = Field(default_factory=dict)
+    note: str | None = None
 
 
 class WalletFeatureVector(BaseModel):
@@ -489,6 +514,7 @@ class SankeyPayload(BaseModel):
     nodes: list[GraphNode]
     links: list[GraphLink]
     anomalies: list[AnomalyFinding]
+    rule_outcomes: list[RuleOutcome] = Field(default_factory=list)
     wallet_features: list[WalletFeatureVector] = Field(default_factory=list)
     report: UseCaseReport
     metadata: AnalysisMetadata

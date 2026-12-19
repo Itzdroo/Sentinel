@@ -4,7 +4,12 @@ from collections import defaultdict
 
 import networkx as nx
 
-from app.models.schemas import AnomalyFinding, DecodedTransferEvent, HeuristicThresholds
+from app.models.schemas import (
+    AnomalyFinding,
+    DecodedTransferEvent,
+    HeuristicThresholds,
+    RuleOutcome,
+)
 
 
 def restore_display_addresses(
@@ -38,6 +43,7 @@ class ForensicsHeuristicsEngine:
         *,
         narrow_block_window: int = 2,
         thresholds: HeuristicThresholds | None = None,
+        partial_wallets: frozenset[str] = frozenset(),
     ) -> list[AnomalyFinding]:
         thresholds = thresholds or HeuristicThresholds()
         findings = []
@@ -47,7 +53,250 @@ class ForensicsHeuristicsEngine:
         findings.extend(self.detect_liquidity_drains(events, narrow_block_window=narrow_block_window, thresholds=thresholds))
         findings.extend(self.detect_rug_pulls(graph, events, narrow_block_window=narrow_block_window, thresholds=thresholds))
         findings.extend(self.detect_bridge_activity(events, thresholds=thresholds))
-        return restore_display_addresses(findings, events)
+        findings = restore_display_addresses(findings, events)
+        return self._mark_partial(findings, partial_wallets)
+
+    @staticmethod
+    def _mark_partial(
+        findings: list[AnomalyFinding], partial_wallets: frozenset[str]
+    ) -> list[AnomalyFinding]:
+        """Say on the finding when the wallet behind it had rows cut.
+
+        The page budget keeps the largest rows and drops the rest, so a wallet's
+        totals are partial. A drain or a splitter computed from that wallet is a
+        weaker claim than one computed from its whole transfer list, and the
+        reader has to see that on the finding itself rather than in a payload
+        warning nobody opens.
+        """
+
+        if not partial_wallets:
+            return findings
+        for finding in findings:
+            if finding.node and finding.node.lower() in partial_wallets:
+                finding.partial = True
+                finding.partial_note = (
+                    "Computed from a transfer list cut at the page or row budget; the wallet's totals are partial."
+                )
+        return findings
+
+
+    def diagnose(
+        self,
+        graph: nx.DiGraph,
+        events: list[DecodedTransferEvent],
+        *,
+        narrow_block_window: int = 2,
+        thresholds: HeuristicThresholds | None = None,
+        findings: list[AnomalyFinding] | None = None,
+    ) -> list[RuleOutcome]:
+        """What each rule saw, and the one condition that excluded the rest.
+
+        Mirrors the detectors' conditions with the same threshold values and
+        reports counts rather than a verdict. It is a description of the run,
+        not a second opinion: the findings it counts are the findings the
+        detectors produced.
+        """
+
+        thresholds = thresholds or HeuristicThresholds()
+        found = findings if findings is not None else self.analyze(
+            graph, events, narrow_block_window=narrow_block_window, thresholds=thresholds
+        )
+        by_type: dict[str, int] = {}
+        for finding in found:
+            by_type[finding.type] = by_type.get(finding.type, 0) + 1
+        window = narrow_block_window
+        outcomes: list[RuleOutcome] = []
+
+        # peeling: a >=peel_ratio forward transfer to a fresh address, inside the window
+        ordered = sorted(events, key=lambda event: (event.block_number, event.log_index))
+        last_in: dict[tuple[str, str], DecodedTransferEvent] = {}
+        seen: set[str] = set()
+        ratio_pass = 0
+        window_pass = 0
+        gaps: list[int] = []
+        for event in ordered:
+            key = (event.from_address.lower(), event.token_symbol)
+            incoming = last_in.get(key)
+            if incoming is not None and event.to_address.lower() not in seen:
+                ratio = event.amount / incoming.amount if incoming.amount else 0.0
+                if ratio >= thresholds.peel_ratio:
+                    ratio_pass += 1
+                    gap = event.block_number - incoming.block_number
+                    gaps.append(gap)
+                    if 0 <= gap <= window:
+                        window_pass += 1
+            seen.add(event.from_address.lower())
+            seen.add(event.to_address.lower())
+            last_in[(event.to_address.lower(), event.token_symbol)] = event
+        outcomes.append(
+            RuleOutcome(
+                rule="peeling_chain",
+                findings=by_type.get("peeling_chain", 0),
+                candidates=ratio_pass,
+                declined_by=None if window_pass else ("block window" if ratio_pass else "no qualifying transfer"),
+                counts={"forward_at_or_above_ratio": ratio_pass, "inside_window": window_pass},
+                note=(
+                    f"{ratio_pass} forward transfer(s) moved at least {thresholds.peel_ratio:.0%} of what arrived "
+                    f"to a fresh address; {window_pass} of them inside {window} block(s)"
+                    + (f", smallest gap {min(gaps)} block(s)" if gaps else "")
+                    + "."
+                )
+                if ratio_pass
+                else "No forward transfer met the amount ratio, so the window was never the question.",
+            )
+        )
+
+        # splitter: distinct recipients from one sender inside the window
+        outgoing: dict[str, list[DecodedTransferEvent]] = defaultdict(list)
+        for event in events:
+            outgoing[event.from_address.lower()].append(event)
+        best = 0
+        senders_with_fanout = 0
+        for rows in outgoing.values():
+            rows = sorted(rows, key=lambda event: (event.block_number, event.log_index))
+            top = 0
+            for index, start in enumerate(rows):
+                recipients = {
+                    row.to_address.lower()
+                    for row in rows[index:]
+                    if 0 <= row.block_number - start.block_number <= window
+                }
+                top = max(top, len(recipients))
+            best = max(best, top)
+            if top >= 2:
+                senders_with_fanout += 1
+        outcomes.append(
+            RuleOutcome(
+                rule="splitter_mixer",
+                findings=by_type.get("splitter_mixer", 0),
+                candidates=senders_with_fanout,
+                declined_by=None if best >= thresholds.splitter_min_recipients else "recipient count inside the window",
+                counts={"senders_with_any_fanout": senders_with_fanout, "max_recipients_in_window": best},
+                note=(
+                    f"{senders_with_fanout} sender(s) paid more than one address inside {window} block(s); the "
+                    f"widest reached {best} recipient(s), against a threshold of {thresholds.splitter_min_recipients}."
+                ),
+            )
+        )
+
+        # drain: both sides present, then the gap and the ratio
+        in_by: dict[tuple[str, str], list[DecodedTransferEvent]] = defaultdict(list)
+        out_by: dict[tuple[str, str], list[DecodedTransferEvent]] = defaultdict(list)
+        for event in events:
+            in_by[(event.to_address.lower(), event.token_symbol)].append(event)
+            out_by[(event.from_address.lower(), event.token_symbol)].append(event)
+        pairs = 0
+        gap_pass = 0
+        ratio_pass = 0
+        for key, ins in in_by.items():
+            outs = out_by.get(key, [])
+            if not outs:
+                continue
+            pairs += 1
+            total_in = sum(event.amount for event in ins)
+            total_out = sum(event.amount for event in outs)
+            if total_in <= 0 or total_out <= 0:
+                continue
+            gap = min(event.block_number for event in outs) - max(event.block_number for event in ins)
+            if gap <= window:
+                gap_pass += 1
+                if total_out >= total_in * thresholds.drain_ratio:
+                    ratio_pass += 1
+        outcomes.append(
+            RuleOutcome(
+                rule="liquidity_drain",
+                findings=by_type.get("liquidity_drain", 0),
+                candidates=pairs,
+                declined_by=None if ratio_pass else ("block window" if pairs and not gap_pass else "value ratio"),
+                counts={"wallet_token_pairs": pairs, "inside_window": gap_pass, "also_value_ratio": ratio_pass},
+                note=(
+                    f"{pairs} wallet/token pair(s) both received and sent; {gap_pass} sent inside {window} block(s) "
+                    f"of receiving and {ratio_pass} of those moved at least {thresholds.drain_ratio:.0%} of what arrived."
+                ),
+            )
+        )
+
+        # flash loan: same block in and out
+        batch: dict[tuple[str, int], list[DecodedTransferEvent]] = defaultdict(list)
+        for event in events:
+            batch[(event.from_address.lower(), event.block_number)].append(event)
+        flash = 0
+        for (address, block), rows in batch.items():
+            if len(rows) < thresholds.flash_loan_min_batch:
+                continue
+            total_in = sum(
+                event.amount
+                for event in events
+                if event.to_address.lower() == address and event.block_number == block
+            )
+            total_out = sum(event.amount for event in rows)
+            if total_in <= 0 or total_out <= 0:
+                continue
+            ratio = min(total_in, total_out) / max(total_in, total_out)
+            if ratio >= thresholds.flash_loan_in_out_ratio and len({row.to_address.lower() for row in rows}) >= 2:
+                flash += 1
+        outcomes.append(
+            RuleOutcome(
+                rule="flash_loan",
+                findings=by_type.get("flash_loan", 0),
+                candidates=flash,
+                declined_by=None if flash else "no same-block in and out at the required ratio",
+                counts={"same_block_in_out_candidates": flash},
+                note=f"{flash} wallet(s) moved value in and out inside a single block at the required ratio.",
+            )
+        )
+
+        # rug pull: needs a protocol role, and the role test needs two tokens
+        tokens = {event.token_symbol for event in events}
+        roles = 0
+        for node in graph.nodes:
+            role = graph.nodes[node].get("role")
+            tags = set(graph.nodes[node].get("tags", []))
+            if role in {"liquidity_pool_candidate", "swap_router_candidate"} or "liquidity_pool_candidate" in tags:
+                roles += 1
+        outcomes.append(
+            RuleOutcome(
+                rule="rug_pull",
+                findings=by_type.get("rug_pull", 0),
+                candidates=roles,
+                declined_by=None if roles else "no protocol role in the case",
+                counts={"protocol_role_candidates": roles, "distinct_tokens": len(tokens)},
+                note=(
+                    "No liquidity-pool or swap-router candidate: the role test needs two or more distinct tokens, "
+                    f"and this case moved {len(tokens)}."
+                )
+                if not roles and len(tokens) < 2
+                else f"{roles} wallet(s) carry a protocol role, which the rug-pull rule needs before it can look.",
+            )
+        )
+
+        # bridge: event and counterparty counts
+        per_wallet: dict[str, list[DecodedTransferEvent]] = defaultdict(list)
+        for event in events:
+            per_wallet[event.to_address.lower()].append(event)
+            per_wallet[event.from_address.lower()].append(event)
+        bridge = 0
+        busiest = 0
+        for rows in per_wallet.values():
+            parties = {event.from_address.lower() for event in rows} | {event.to_address.lower() for event in rows}
+            if len(rows) >= thresholds.bridge_min_events:
+                busiest = max(busiest, len(rows))
+                if len(parties) >= thresholds.bridge_min_counterparties:
+                    bridge += 1
+        outcomes.append(
+            RuleOutcome(
+                rule="bridge_activity",
+                findings=by_type.get("bridge_activity", 0),
+                candidates=bridge,
+                declined_by=None if bridge else "counterparty count",
+                counts={"busiest_wallet_events": busiest, "wallets_meeting_both": bridge},
+                note=(
+                    f"{bridge} wallet(s) cleared {thresholds.bridge_min_events} events and "
+                    f"{thresholds.bridge_min_counterparties} counterparties; the busiest wallet saw {busiest} events."
+                ),
+            )
+        )
+        return outcomes
 
     def detect_peeling_chains(
         self,

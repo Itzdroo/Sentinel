@@ -19,8 +19,13 @@ class ChainConfig:
     # own client, its own base58 address form and its own block cadence.
     family: str = "evm"
     address_hint: str = "0x..."
-    # Blocks in a sensible default "window" for the structural heuristics:
-    # 2 blocks is about 24s on Ethereum and about 6s on TRON.
+    # The structural heuristics ask "did this happen quickly", and the answer
+    # has to be a duration, not a block count: the same 2 blocks is 24s on
+    # Ethereum and 6s on TRON, so a block count silently asks a different
+    # question on every chain. default_window_seconds is the starting value on
+    # every chain; default_block_window is that same duration in this chain's
+    # blocks, for display, and a test pins the two together.
+    default_window_seconds: float = 24.0
     default_block_window: int = 2
     block_seconds: float = 12.0
     # Tighter than the per-deployment cap where a provider charges per block.
@@ -45,6 +50,8 @@ CHAIN_REGISTRY: dict[str, ChainConfig] = {
         default_rpc_url=None,
         explorer_api_url="https://api.polygonscan.com/api",
         native_symbol="POL",
+        default_block_window=12,
+        block_seconds=2.0,
     ),
     "bsc": ChainConfig(
         key="bsc",
@@ -54,6 +61,8 @@ CHAIN_REGISTRY: dict[str, ChainConfig] = {
         default_rpc_url=None,
         explorer_api_url="https://api.bscscan.com/api",
         native_symbol="BNB",
+        default_block_window=8,
+        block_seconds=3.0,
     ),
     "arbitrum": ChainConfig(
         key="arbitrum",
@@ -63,6 +72,8 @@ CHAIN_REGISTRY: dict[str, ChainConfig] = {
         default_rpc_url=None,
         explorer_api_url="https://api.arbiscan.io/api",
         native_symbol="ETH",
+        default_block_window=60,
+        block_seconds=0.25,
     ),
     "base": ChainConfig(
         key="base",
@@ -72,6 +83,8 @@ CHAIN_REGISTRY: dict[str, ChainConfig] = {
         default_rpc_url=None,
         explorer_api_url="https://api.basescan.org/api",
         native_symbol="ETH",
+        default_block_window=12,
+        block_seconds=2.0,
     ),
     "tron": ChainConfig(
         key="tron",
@@ -83,7 +96,7 @@ CHAIN_REGISTRY: dict[str, ChainConfig] = {
         native_symbol="TRX",
         family="tron",
         address_hint="T...",
-        default_block_window=20,
+        default_block_window=8,
         block_seconds=3.0,
     ),
 }
@@ -97,6 +110,37 @@ def get_chain_config(chain_key: str) -> ChainConfig:
             details={"chain": chain_key, "supported_chains": sorted(CHAIN_REGISTRY)},
         )
     return config
+
+
+# The heuristics compare block numbers, so a duration has to become a block
+# count. The cap keeps a fast chain's converted window from turning the
+# O(events x window) detectors into a stall; when it binds, the payload says so.
+MAX_WINDOW_BLOCKS = 60
+
+
+def blocks_for_window(chain_key: str, seconds: float) -> int:
+    """Blocks covering ``seconds`` on this chain.
+
+    This is the only place a duration becomes a block count. Ethereum is
+    unchanged by construction: the default 24s is two 12s blocks, which is the
+    window the detectors ran with before they took a duration.
+    """
+
+    config = get_chain_config(chain_key)
+    if seconds <= 0:
+        return 0
+    blocks = int(round(seconds / config.block_seconds))
+    return max(1, min(MAX_WINDOW_BLOCKS, blocks))
+
+
+def window_blocks_for(chain_key: str, seconds: float) -> tuple[int, bool]:
+    """(blocks, capped) for a duration on a chain."""
+
+    config = get_chain_config(chain_key)
+    if seconds <= 0:
+        return 0, False
+    raw = int(round(seconds / config.block_seconds))
+    return blocks_for_window(chain_key, seconds), raw > MAX_WINDOW_BLOCKS
 
 
 def chain_family(chain_key: str) -> str:
@@ -133,6 +177,8 @@ def describe_chains() -> list[dict[str, object]]:
             "native_symbol": config.native_symbol,
             "family": config.family,
             "address_hint": config.address_hint,
+            "default_window_seconds": config.default_window_seconds,
+            "max_window_blocks": MAX_WINDOW_BLOCKS,
             "default_block_window": config.default_block_window,
             "block_seconds": config.block_seconds,
             "configured": chain_is_configured(config.key),

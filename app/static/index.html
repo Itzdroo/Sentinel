@@ -85,9 +85,10 @@
               <input id="max-depth" name="max_depth" type="number" min="0" max="4" value="2" />
             </label>
             <label>
-              <span>Window</span>
-              <input id="window" name="narrow_block_window" type="number" min="0" max="100" value="2" />
+              <span>Window (seconds)</span>
+              <input id="window" name="narrow_window_seconds" type="number" min="0" max="1200" step="1" value="24" />
             </label>
+            <p class="window-note" id="window-note" hidden></p>
             <label>
               <span>Incident time</span>
               <input id="incident-started-at" name="incident_started_at" type="datetime-local" />
