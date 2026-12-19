@@ -203,7 +203,7 @@ class UseCaseReportBuilder:
         if bridge_roles:
             highlights.append(f"{len(bridge_roles)} bridge candidate touchpoints detected for cross-chain review.")
         if anomalies:
-            highlights.append(f"{len(anomalies)} anomaly findings overlap the transfer graph.")
+            highlights.append(f"{len(anomalies)} findings overlap the transfer graph.")
         return UseCaseReport(
             profile="defi_audit",
             title="DeFi Protocol Auditing",
