@@ -60,6 +60,9 @@ Written plainly, because the demo is public and people will check:
 - **Block ranges are capped at 5 blocks by default** (`MAX_BLOCK_RANGE`). Wider ranges need a paid RPC plan; the cap is there so a demo request cannot burn a month of quota. Raise it deliberately.
 - **The demo is demo-grade.** Render free tier sleeps after idle, saved cases and watchlists are locked on the public instance, and anything stored may be wiped.
 - **The risk model is provisional** and the app says so wherever a score appears. See the next section.
+- **The exchange registry is partial.** `app/data/exchanges.json` ships 41 Ethereum and 39 TRON wallets
+  that explorers tag as belonging to an exchange, each with its tag and the URL it was read from. A wallet
+  that is not in the file is unknown, not cleared: it can be an exchange the file does not cover.
 - **No case has ever been used for training.** There are no solved cases yet.
 - **The rule findings are the evidence.** The model only tells an investigator which wallet to read first.
 
