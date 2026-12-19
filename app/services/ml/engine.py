@@ -20,6 +20,7 @@ from app.models.schemas import (
     AnomalyFinding,
     DecodedTransferEvent,
     ExitHop,
+    MlRecipient,
     MlRiskAssessment,
     MlRiskDriver,
     MlWalletRisk,
@@ -103,6 +104,11 @@ class MlRiskEngine:
             eligible.append((address, hops))
 
         widened = 0
+        # The event list each widened wallet was actually scored on, so the
+        # single-receipt test below reads the merged footprint rather than
+        # whether a fetch happened at all: a fetch that returns only the case's
+        # own transfers leaves the wallet exactly as bare as it was.
+        widened_events: dict[str, list[DecodedTransferEvent]] = {}
         window_only = False
         if history_provider is not None and eligible:
             if not history_provider.supports(chain):
@@ -142,9 +148,49 @@ class MlRiskEngine:
                     if profile_after is not None:
                         profiles[address] = profile_after
                         widened += 1
+                        widened_events[address] = merged
+
+        # A wallet whose whole footprint in this case is one receipt is listed
+        # but not scored. Every such wallet has the same vector - one transfer,
+        # one counterparty, one token - so every one of them lands on the same
+        # score, and that score reads as reassurance: a lone receipt looks like a
+        # dormant wallet to a model whose features are all counts. On a chain with
+        # no history source to widen from, that is the shape of every depth-1
+        # recipient, which is exactly the list an investigator reads.
+        window_touch: dict[str, list[DecodedTransferEvent]] = {}
+        for event in events:
+            window_touch.setdefault(event.from_address.lower(), []).append(event)
+            recipient_key = event.to_address.lower()
+            if recipient_key != event.from_address.lower():
+                window_touch.setdefault(recipient_key, []).append(event)
+
+        recipients: list[MlRecipient] = []
+        bare_receipts: set[str] = set()
+        for address, hops in eligible:
+            touch = widened_events.get(address) or window_touch.get(address) or []
+            if len(touch) != 1:
+                continue
+            only = touch[0]
+            if only.to_address.lower() != address or only.from_address.lower() == address:
+                continue
+            bare_receipts.add(address)
+            recipients.append(
+                MlRecipient(
+                    address=profiles[address].display_address,
+                    received_from=only.from_address,
+                    amount=only.amount,
+                    token_symbol=only.token_symbol,
+                    block_number=only.block_number,
+                    tx_hash=only.tx_hash,
+                    hops_from_exit_hop=hops,
+                )
+            )
+        recipients.sort(key=lambda row: (-row.amount, row.address.lower()))
 
         scored: list[tuple[float, str, str, list[Driver], int | None, list[str]]] = []
         for address, hops in eligible:
+            if address in bare_receipts:
+                continue
             profile = profiles[address]
             score, drivers = self.model.score(profile.features)
             scored.append((score, address, profile.display_address, drivers, hops, profile.tx_hashes))
@@ -176,6 +222,22 @@ class MlRiskEngine:
             )
         ]
 
+        # A rank is a claim that one wallet is more suspicious than the next.
+        # Where the scores are identical the order is alphabetical, so the note
+        # says so rather than letting the numbering imply a judgement.
+        tied = len(scored) - len({round(row[0], 6) for row in scored})
+
+        # The chain caveat goes above the list rather than into the note below it:
+        # it says the numbers under it mean less than they look, and a reader who
+        # takes the number and skips the paragraph is the one it exists for.
+        window_only_note = None
+        if window_only:
+            window_only_note = (
+                f"Scores here use only each wallet's activity inside this case's block window. The "
+                f"wider fetched history is available on Ethereum only, so a {chain} case is scored on "
+                "the window the trace already holds."
+            )
+
         return MlRiskAssessment(
             chain=chain,
             model_name=self.model.name,
@@ -185,6 +247,8 @@ class MlRiskEngine:
             decision_threshold=self.model.decision_threshold,
             exit_hop=exit_hop,
             ranking=ranking,
+            recipients=recipients,
+            window_only_note=window_only_note,
             wallets_scored=len(profiles),
             note=_note(
                 exit_hop,
@@ -192,8 +256,9 @@ class MlRiskEngine:
                 self.model,
                 len(findings),
                 widened=widened,
-                window_only=window_only,
                 chain=chain,
+                recipients=len(recipients),
+                tied=tied,
             ),
         )
 
@@ -262,8 +327,9 @@ def _note(
     findings: int,
     *,
     widened: int = 0,
-    window_only: bool = False,
     chain: str = "ethereum",
+    recipients: int = 0,
+    tied: int = 0,
 ) -> str:
     parts: list[str] = []
     if exit_hop is None:
@@ -276,16 +342,22 @@ def _note(
             f"{ranked} wallet(s) ranked downstream of the exit hop. Scores use only the transfer "
             "behaviour of each wallet, and every entry lists the features that drove it."
         )
-    if window_only:
-        parts.append(
-            f"Scores use each wallet's activity inside this case's block window: the wider fetched "
-            f"history is available on Ethereum only, so a {chain} case is scored on the window the "
-            "trace already holds."
-        )
-    elif widened:
+    if widened:
         parts.append(
             f"{widened} of the ranked wallet(s) were scored on their wider fetched history rather "
             "than on this case's block window."
+        )
+    if recipients:
+        parts.append(
+            f"{recipients} wallet(s) received a transfer in this window and did nothing else, so "
+            "they are listed as recipients without a score. A single receipt carries no behaviour "
+            "to judge: every wallet in that shape has the same features, and scoring it would put "
+            "the same low number on all of them."
+        )
+    if tied:
+        parts.append(
+            f"{tied} wallet(s) share an identical score, so the order among them is alphabetical "
+            "and not a ranking."
         )
     if findings:
         parts.append(f"{findings} rule finding(s) on this case are reported separately from the score.")
