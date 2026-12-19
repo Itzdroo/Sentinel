@@ -159,6 +159,11 @@ class FlowAnalyzer:
             narrow_block_window=window_blocks,
             thresholds=request.thresholds,
             partial_wallets=partial_wallets,
+            root=(
+                client.normalize_address(request.target)
+                if request.target_type == "address"
+                else request.target
+            ),
         )
         anomalies = feature_result.findings
         finding_counts = Counter(f"{finding.type}:{finding.severity}" for finding in anomalies)
