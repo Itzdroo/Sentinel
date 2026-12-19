@@ -507,33 +507,6 @@ function formatDriverValue(driver) {
 }
 
 /**
- * What the traced wallet sent in tokens the trail did not follow.
- *
- * The trail walks one token, so every other token, and every NFT, leaving the
- * root is outside it. Read from the payload's own links, which already carry
- * each transfer's token and asset standard, so this costs no extra work and
- * cannot disagree with what the graph drew.
- */
-function rootOutflowsNotFollowed(payload, followedSymbol) {
-  const root = String(payload.metadata?.target || "").toLowerCase();
-  if (!root) return [];
-  const nodes = payload.nodes || [];
-  const followed = String(followedSymbol || "").toLowerCase();
-  const byToken = new Map();
-  (payload.links || []).forEach((link) => {
-    const source = nodes[link.source];
-    if (!source || String(source.id).toLowerCase() !== root) return;
-    const token = String(link.token || "");
-    if (token.toLowerCase() === followed) return;
-    const key = token || "an unlabelled token";
-    const row = byToken.get(key) || { token: key, standard: String(link.asset_standard || ""), count: 0 };
-    row.count += 1;
-    byToken.set(key, row);
-  });
-  return [...byToken.values()].sort((a, b) => b.count - a.count);
-}
-
-/**
  * What this trace cannot prove, in the words an investigator would use.
  *
  * Coverage, conservation and forward attribution were computed on every case and
@@ -638,14 +611,16 @@ function provenanceLines(payload) {
     // line above reads as "the wallet sent nothing", which is what it claimed on
     // a case whose only outflows were twelve NFTs: the walk cannot see them, and
     // saying which value sits outside it is the more useful fact.
-    const others = rootOutflowsNotFollowed(payload, symbol);
+    const others = (trail.other_outflows || []).filter(
+      (row) => String(row.token_symbol || "").toLowerCase() !== symbol.toLowerCase(),
+    );
     if (others.length) {
       const described = others
         .slice(0, 3)
         .map((row) => {
           const nft =
-            row.standard === "ERC721" ? " (ERC-721, each counted as one rather than as an amount)" : "";
-          return `${row.count} ${row.token} transfer(s)${nft}`;
+            row.asset_standard === "ERC721" ? " (ERC-721, each counted as one rather than as an amount)" : "";
+          return `${row.transfer_count} ${row.token_symbol} transfer(s)${nft}`;
         })
         .join(", ");
       lines.push(
