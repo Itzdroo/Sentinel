@@ -71,12 +71,16 @@ def _scrub(line: str) -> str:
 
 
 def _log_tail(stdout: str, exit_code: int, pass_number: int) -> None:
-    """Log the script's own summary lines, without addresses."""
+    """Log what the script printed, without addresses.
 
-    lines = [line for line in stdout.splitlines() if line.strip()]
-    keep = [line for line in lines if not line.startswith(" ") and len(line) < 400]
-    for line in keep[-12:]:
-        logger.info("provider_compare pass=%s exit=%s %s", pass_number, exit_code, line)
+    The script prints its report as indented JSON, so indentation cannot be a
+    filter: stripping it is what keeps the numbers, and the length cap is what
+    keeps a stray payload out of the log.
+    """
+
+    lines = [_scrub(line.strip()) for line in stdout.splitlines() if line.strip()]
+    for line in lines[-120:]:
+        logger.info("provider_compare pass=%s exit=%s %s", pass_number, exit_code, line[:400])
 
 
 def _log_stderr(stderr: str, pass_number: int) -> None:
