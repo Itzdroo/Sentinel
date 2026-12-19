@@ -502,6 +502,23 @@ class DustLink(BaseModel):
     lag_seconds: int = Field(ge=0)
 
 
+class TrailOtherOutflow(BaseModel):
+    """Value that left the root in a token the trail did not follow.
+
+    The walk follows one token, so every other token, and every NFT, leaving the
+    root is outside it. This is counted from the decoded transfers of the whole
+    case, not from the drawn graph: the picture keeps only the wallets that
+    matter to the reader, and a count taken from it is a count of what was drawn.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    token_symbol: str | None = None
+    asset_standard: str | None = None
+    transfer_count: int = Field(default=0, ge=0)
+    total_amount: float = Field(default=0.0, ge=0)
+
+
 class TrailReport(BaseModel):
     """The forward trail from the root, linked by time and adjacency.
 
@@ -536,6 +553,10 @@ class TrailReport(BaseModel):
     value_share: float = Field(default=0.0, ge=0.0, le=1.0)
     dust_threshold: float = Field(default=0.0, ge=0)
     unattributed_outflows: int = Field(default=0, ge=0)
+    #: What left the root in tokens this walk did not follow, from the decoded
+    #: transfers rather than from the drawn graph. Without it, "nothing was placed
+    #: on a trail" reads as a statement about the wallet.
+    other_outflows: list[TrailOtherOutflow] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
 
 
