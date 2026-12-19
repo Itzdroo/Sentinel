@@ -38,12 +38,32 @@ logger = logging.getLogger(__name__)
 
 FROZEN = APP_DIR / "data" / "ml" / "frozen_set.json"
 PROBE_FLAG = "ALCHEMY_REREAD_PROBE"
-DEFAULT_MINUTES = 10.0
+DEFAULT_MINUTES = 15.0
+# Read well past the two-page budget the app ships with, so a wallet that used
+# to stop at 2,000 rows reports how many it really has.
+PROBE_PAGES = 10
 
 
 def censored_rows(path: Path = FROZEN) -> list[dict]:
     frozen = json.loads(path.read_text())
     return [row for row in frozen["rows"] if row.get("censored")]
+
+
+BUCKETS = (
+    ("b0_500", 0, 500),
+    ("b500_1000", 500, 1000),
+    ("b1000_2000", 1000, 2000),
+    ("b2000_5000", 2000, 5000),
+    ("b5000_10000", 5000, 10000),
+    ("b10000_plus", 10000, None),
+)
+
+
+def _bucket(rows: int) -> str:
+    for name, low, high in BUCKETS:
+        if rows >= low and (high is None or rows < high):
+            return name
+    return BUCKETS[0][0]
 
 
 def reread_counts(provider: WalletHistoryProvider, rows: list[dict], deadline: float) -> dict:
@@ -53,33 +73,33 @@ def reread_counts(provider: WalletHistoryProvider, rows: list[dict], deadline: f
     readable_whole = 0
     readable = 0
     unread = 0
+    histogram: Counter[str] = Counter()
     for row in rows:
         if time.monotonic() > deadline:
             unread = len(rows) - sum(by_status.values())
             break
         history = provider.history_with_source(str(row["address"]).lower())
         by_status[history.status] += 1
+        histogram[_bucket(len(history.events))] += 1
         by_source[history.source] += 1
         events_by_source[history.source] += len(history.events)
         if history.status in (HISTORY_COMPLETE, HISTORY_PAGE_CAP) and len(history.events) >= 2:
             readable += 1
             if history.status == HISTORY_COMPLETE:
                 readable_whole += 1
-    return {
-        "censored": len(rows),
-        "readable": readable,
-        "readable_whole": readable_whole,
+    counts = {
+        "wallets": len(rows) - unread,
         "unread": unread,
         "complete": by_status.get(HISTORY_COMPLETE, 0),
         "page_cap": by_status.get(HISTORY_PAGE_CAP, 0),
         "rate_limited": by_status.get(HISTORY_RATE_LIMITED, 0),
         "read_error": by_status.get(HISTORY_READ_ERROR, 0),
-        "disabled": by_status.get(HISTORY_DISABLED, 0),
         "alchemy_wallets": by_source.get(ALCHEMY_SOURCE, 0),
         "blockscout_wallets": by_source.get(BLOCKSCOUT_SOURCE, 0),
-        "alchemy_rows": events_by_source.get(ALCHEMY_SOURCE, 0),
-        "blockscout_rows": events_by_source.get(BLOCKSCOUT_SOURCE, 0),
     }
+    for name, _, _ in BUCKETS:
+        counts[name] = histogram.get(name, 0)
+    return counts
 
 
 def run_reread_probe(rpc_url: str, minutes: float = DEFAULT_MINUTES) -> None:
@@ -87,20 +107,20 @@ def run_reread_probe(rpc_url: str, minutes: float = DEFAULT_MINUTES) -> None:
 
     try:
         if "alchemy" not in (rpc_url or "").lower():
-            logger.info("alchemy_reread_probe skipped=not_alchemy")
+            logger.info("alchemy_reread_histogram skipped=not_alchemy")
             return
         rows = censored_rows()
         provider = WalletHistoryProvider(
             WalletHistoryCache(Path("/tmp/frozen/alchemy_reread.sqlite3")),
-            budget=HistoryBudget(pages=2),
+            budget=HistoryBudget(pages=PROBE_PAGES),
             alchemy_rpc_url=rpc_url,
         )
         counts = reread_counts(provider, rows, time.monotonic() + minutes * 60)
     except Exception as exc:  # a diagnostic must never break boot
-        logger.info("alchemy_reread_probe ok=false reason=%s", type(exc).__name__)
+        logger.info("alchemy_reread_histogram ok=false reason=%s", type(exc).__name__)
         return
     logger.info(
-        "alchemy_reread_probe "
+        "alchemy_reread_histogram "
         + " ".join(f"{key}={value}" for key, value in counts.items())
     )
 
