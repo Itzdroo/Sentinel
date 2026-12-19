@@ -456,11 +456,16 @@ class UseCaseReportBuilder:
                 "justification_detail": justification_detail,
             })
 
-        scored_candidates.sort(key=lambda x: (x["score"], x["total_value"], -x["hops"]), reverse=True)
+        # Value order, not risk order. This card sits next to the model's
+        # ranking, which is the list that ranks suspects; a second score printed
+        # beside it invited the reader to compare two different scales. The
+        # composite score stays in the payload for anything that reads it, but
+        # the list a person sees is the structural one: who received the value.
+        scored_candidates.sort(key=lambda x: (x["total_value"], x["score"], -x["hops"]), reverse=True)
 
         results: list[RankedDispersalCandidate] = []
         for idx, c in enumerate(scored_candidates[:15], start=1):
-            rank_justification = f"Rank {idx} — {c['justification_detail']}"
+            rank_justification = c["justification_detail"]
             results.append(
                 RankedDispersalCandidate(
                     address=c["address"],

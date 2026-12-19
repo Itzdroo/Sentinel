@@ -901,3 +901,34 @@ html[data-theme="editorial"] .rank-row {
   font-weight: 600;
   line-height: 1.35;
 }
+
+/* Says in plain words that the dispersal list is value order, not risk order. */
+.dispersal-note {
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+/* The report's candidate list: value order, one wallet per row, no score. */
+.candidate-card {
+  display: grid;
+  gap: 2px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+
+.candidate-card:first-of-type {
+  border-top: none;
+}
+
+.candidate-addr {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.candidate-justification {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}

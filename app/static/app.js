@@ -563,16 +563,24 @@ function renderReport(report) {
     const candidateContainer = document.createElement("div");
     candidateContainer.className = "dispersal-list-container";
 
+    // The model's ranking above answers "who is next". This list answers "where
+    // did the value go", in value order. Printing a second percentage beside the
+    // model's score made two different scales look comparable, so this one shows
+    // no score and no rank badge, and says what it is.
+    const note = document.createElement("p");
+    note.className = "dispersal-note";
+    note.textContent =
+      "Where the value went, in value order: what each wallet received or routed, how many hops from the traced wallet, and whether it touches an exchange or a bridge. This is a structural list, not a risk ranking.";
+    candidateContainer.append(note);
+
     report.ranked_dispersal_candidates.forEach((cand) => {
       const card = document.createElement("div");
       card.className = `candidate-card ${cand.is_exchange ? "exchange" : ""}`;
       card.innerHTML = `
-        <div class="candidate-rank-badge">${cand.rank}</div>
         <div class="candidate-info">
           <div class="candidate-addr">${formatAddress(cand.address)}</div>
           <div class="candidate-justification">${escapeHtml(cand.justification)}</div>
         </div>
-        <div class="candidate-score-badge">${Math.round(cand.score * 100)}% Score</div>
       `;
 
       card.addEventListener("click", () => {
