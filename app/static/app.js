@@ -270,23 +270,7 @@ async function fetchAnalysis() {
       headers: { Accept: "application/json" },
       signal: activeRequest.signal,
     });
-    const contentType = response.headers.get("content-type") || "";
-    if (!contentType.toLowerCase().includes("application/json")) {
-      // A deploy replaces the instance, so a request in flight can come back as
-      // the proxy's HTML error page. Say that in words: a parser error is not
-      // something an investigator can act on.
-      throw new Error(
-        `The analysis was interrupted before it finished (HTTP ${response.status}). This happens when the service restarts mid-run; run it again.`,
-      );
-    }
-    let data;
-    try {
-      data = await response.json();
-    } catch (parseError) {
-      throw new Error(
-        `The analysis was interrupted before it finished (HTTP ${response.status}). Run it again.`,
-      );
-    }
+    const data = await response.json();
     if (!response.ok) {
       const message = data.detail?.message || data.detail || "Analysis failed";
       throw new Error(message);
@@ -414,7 +398,9 @@ function renderMlRisk(ml) {
   if (recipients.length) {
     const heading = document.createElement("li");
     heading.className = "rank-heading";
-    heading.textContent = `${recipients.length} wallet(s) received and did nothing else, so they carry no score`;
+    const total = ml.recipients_total || recipients.length;
+    const shown = total > recipients.length ? ` (${recipients.length} largest of ${total})` : "";
+    heading.textContent = `${total} wallet(s) received and did nothing else, so they carry no score${shown}`;
     list.append(heading, ...recipients.map(renderRecipientRow));
   }
   note.textContent = `Ranking signal, not a probability. ${ml.note}`;
