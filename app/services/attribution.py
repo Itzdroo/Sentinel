@@ -188,6 +188,7 @@ def build_trail(
         )
     return TrailReport(
         root=root,
+        token_symbol=token_symbol,
         max_hops=max_hops,
         hops=hops,
         dust_links=dust_links,
