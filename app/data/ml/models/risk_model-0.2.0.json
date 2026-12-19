@@ -9,8 +9,8 @@
     "high": 0.947746,
     "medium": 0.855643
   },
-  "trained_on": "147 wallets from the ScamSniffer public scam/phishing address blacklist against 135 ordinary externally owned wallets sampled from Ethereum blocks inside those scam wallets' own active periods, with public transfer histories read from the Blockscout API.",
-  "caveat": "Fitted on 147 scam wallets against 135 ordinary wallets whose activity spread was matched to theirs, so the score is not a restatement of how busy a wallet is. It has not been validated against an independent source yet, and ordinary wallets that move value straight through can score like scam wallets. Read it as a triage ranking, not a probability.",
+  "trained_on": "147 wallets from the ScamSniffer public scam/phishing address blacklist against 135 ordinary wallets sampled from token holder lists and matched to the scam class's activity spread, with public transfer histories read from the Blockscout API.",
+  "caveat": "Held-out ROC AUC 0.872 on 84 wallets (44 scam, 40 ordinary), scored on each wallet's own fetched transfer history rather than a case's short block window. Fitted on a roughly one-to-one scam-to-ordinary class balance, so the score is relative risk, not case prevalence. It has also been scored against two lists it never saw (Etherscan hack tags, OFAC sanctions) and separates both from ordinary wallets. Ordinary wallets that move value straight through can still score like scam wallets: read it as a triage ranking, not a probability.",
   "features": [
     {
       "name": "out_in_ratio",

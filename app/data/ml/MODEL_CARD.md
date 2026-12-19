@@ -19,21 +19,24 @@ produced it (the API returns the top drivers per wallet).
 
 | Feature | Weight |
 | --- | --- |
-| number of transfers (`activity_volume`) | -0.901 |
-| share of counterparties that sent and received (`roundtrip_ratio`) | -1.420 |
-| share of counterparties that only sent (`sender_only_share`) | -0.582 |
+| distinct counterparties (`counterparty_breadth`) | +3.433 |
+| distinct tokens moved (`token_breadth`) | -1.927 |
+| number of transfers (`activity_volume`) | -1.113 |
+| share of transfers inside one short window (`burst_ratio`) | +1.088 |
+| value kept vs value moved (`value_retention`) | +1.054 |
+| same-block in and out (`same_block_ratio`) | +0.731 |
 
-Intercept +0.936. Features the selection step rejected carry weight 0 and are
+Intercept +0.219. Features the selection step rejected carry weight 0 and are
 kept in the artifact only so the vector stays aligned with the app.
 
 ## What it was trained on
 
-196 wallets from the ScamSniffer public scam/phishing address blacklist against 99 ordinary externally owned wallets sampled from Ethereum blocks inside those scam wallets' own active periods, with public transfer histories read from the Blockscout API.
+147 wallets from the ScamSniffer public scam/phishing address blacklist against 135 ordinary wallets sampled from token holder lists, matched down to the scam class's activity spread, with public transfer histories read from the Blockscout API.
 
-- 196 scam/phishing wallets (ScamSniffer public blacklist, sampled with a fixed seed)
-- 99 ordinary externally owned wallets, era-matched: each one taken from
-  a block inside a sampled scam wallet's own active period, excluding contracts, named entities
-  and anything on a known list.
+- 147 scam/phishing wallets (ScamSniffer public blacklist, sampled with a fixed seed)
+- 135 ordinary wallets taken from token holder lists, away from the exchange-heavy top of each
+  list, excluding contracts and anything on a known list, then matched down so their activity
+  spread matches the scam class.
 - Every feature is rebuilt from the wallet's public ERC-20 transfer history (Blockscout API), so
   anyone can rerun the pipeline.
 
@@ -71,8 +74,8 @@ straight through - a trader, a payment processor, a bridge user - will look like
 this model. That is a false-positive risk stated plainly, not a caveat to bury. The score ranks
 wallets for a human to look at; it does not decide anything.
 
-**Not yet done.** No external source has been used to test it (Etherscan hack tags and OFAC sanctions
-are fetched and waiting), and 40 ordinary wallets in a holdout is still a small sample.
+**Not yet done.** 40 ordinary wallets in a holdout is still a small sample, and the external
+validation below tests transfer, not a calibrated probability.
 
 ## External validation: two sources the model never saw
 
@@ -124,7 +127,7 @@ belongs to Dhruv, not to a pipeline default.
 - **The negative class is assumed benign, not verified.** An ordinary wallet sampled from a
   block is only "not on any list we hold". Some of them will be unreported scam wallets, which
   makes the measured separation pessimistic rather than optimistic, but it is not a clean label.
-- **The sample is small.** 295 wallets, 89 of them held out. A confidence
+- **The sample is small.** 282 wallets, 84 of them held out. A confidence
   interval on a holdout of that size is wide; treat differences smaller than a few points as noise.
 - **Class balance is artificial.** The model was fitted on roughly one scam wallet per ordinary
   wallet. Real cases are overwhelmingly ordinary wallets, so the raw score overstates risk.
