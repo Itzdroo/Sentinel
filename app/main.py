@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from app.api.routes import router
 from app.core.config import STATIC_DIR, Settings
 from app.core.logging_config import configure_structured_logging, request_id_context
+from app.services.alchemy_reread_probe import start_reread_probe
 from app.services.analytics import EVENT_VISIT, AnalyticsStore
 from app.services.pipeline import FlowAnalyzer
 
@@ -91,6 +92,7 @@ def create_app() -> FastAPI:
     app.state.analyzer = FlowAnalyzer(settings)
     if os.getenv("ALCHEMY_HISTORY_PROBE", "false").lower() in {"1", "true", "yes", "on"}:
         _start_history_probe(settings.ethereum_rpc_url)
+    start_reread_probe(settings.ethereum_rpc_url)
     app.state.analytics = AnalyticsStore(
         database_url=settings.database_url,
         sqlite_path=settings.analytics_db_path,
