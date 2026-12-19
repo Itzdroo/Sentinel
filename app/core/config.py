@@ -72,8 +72,13 @@ class Settings(BaseModel):
     # default keeps the source every published number was measured on.
     ml_history_provider: Literal["blockscout", "alchemy"] = Field(default="blockscout")
     # Pages per direction when Alchemy is the provider. Its page is 1,000 rows
-    # against Blockscout's 50, so the two depths are not the same number.
-    ml_history_alchemy_pages: int = Field(default=2, ge=1, le=20)
+    # against Blockscout's 50, so the two depths are not the same number. Ten
+    # is set from the measured row distribution of the frozen set's censored
+    # wallets: half of them have under 1,000 transfers, so one page covers them,
+    # and ten covers every wallet up to 10,000 a side. The tail above that is
+    # bounded by this budget rather than read whole, which costs at most 20
+    # calls, 2,400 CU, for a wallet.
+    ml_history_alchemy_pages: int = Field(default=10, ge=1, le=20)
     analytics_salt: str = Field(default="sentinel-demo-analytics")
 
     @classmethod
@@ -113,6 +118,6 @@ class Settings(BaseModel):
             ml_history_pages=int(os.getenv("ML_HISTORY_PAGES", "2")),
             ml_history_wallets=int(os.getenv("ML_HISTORY_WALLETS", "25")),
             ml_history_provider=os.getenv("ML_HISTORY_PROVIDER", "blockscout").lower(),
-            ml_history_alchemy_pages=int(os.getenv("ML_HISTORY_ALCHEMY_PAGES", "2")),
+            ml_history_alchemy_pages=int(os.getenv("ML_HISTORY_ALCHEMY_PAGES", "10")),
             analytics_salt=os.getenv("ANALYTICS_SALT", "sentinel-demo-analytics"),
         )
