@@ -194,3 +194,40 @@ def test_the_recipient_list_is_capped_and_the_total_is_kept() -> None:
     # One of them is the exit hop, reported at the top rather than as a recipient.
     assert assessment.recipients_total == len(events) - 1
     assert "largest of" in assessment.note
+
+
+def test_a_tie_reports_the_wallets_in_it_not_the_rows_beyond_the_first() -> None:
+    from app.services.graph_builder import GraphConstructionFactory
+    from app.services.ml.engine import MlRiskEngine
+
+    siblings = ["0x" + c * 40 for c in ("7", "8", "9")]
+    leaves = ["0x" + c * 40 for c in ("a", "b", "c")]
+    events = [event(VICTIM, HOP, 200, 1)]
+    for index, sibling in enumerate(siblings):
+        events.append(event(HOP, sibling, 100, 2, log_index=index))
+        events.append(event(sibling, leaves[index], 100, 3, log_index=index))
+    graph = GraphConstructionFactory().build(events, max_depth=1)
+    assessment = MlRiskEngine().assess(graph, events, [], target=VICTIM, profile="defi_audit")
+    assert assessment is not None
+    scores = [row.score for row in assessment.ranking]
+    assert len(scores) == len(set(scores)) + 2, "three siblings must share one score"
+    # Three wallets are tied, in one group: not two, which is what counting the
+    # rows beyond the first of the group would give.
+    assert "3 wallet(s), in one group, share an identical score" in assessment.note
+
+
+def test_no_tie_means_no_tie_sentence() -> None:
+    from app.services.graph_builder import GraphConstructionFactory
+    from app.services.ml.engine import MlRiskEngine
+
+    hop_a, hop_b = "0x" + "7" * 40, "0x" + "8" * 40
+    events = [
+        event(VICTIM, hop_a, 100, 1),
+        event(VICTIM, hop_b, 37, 2),
+        event(hop_a, LEAF_A, 100, 3),
+        event(hop_b, LEAF_B, 37, 4),
+    ]
+    graph = GraphConstructionFactory().build(events, max_depth=1)
+    assessment = MlRiskEngine().assess(graph, events, [], target=VICTIM, profile="defi_audit")
+    assert assessment is not None
+    assert "share an identical score" not in assessment.note
