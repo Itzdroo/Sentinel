@@ -29,7 +29,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Iterable
 
-from app.models.schemas import DecodedTransferEvent, DustLink, TrailHop, TrailReport
+from app.models.schemas import DecodedTransferEvent, DustLink, TrailHop, TrailOtherOutflow, TrailReport
 
 #: Transfers below this value go to the dust pass instead of the main trail.
 DEFAULT_DUST_THRESHOLD = 10.0
@@ -86,6 +86,9 @@ def build_trail(
 ) -> TrailReport:
     """Walk forward from ``root``, one depth level at a time."""
 
+    # Materialised once: the walk needs the same list twice, once for the token
+    # it follows and once for what left the root in the tokens it does not.
+    events = list(events)
     steps = _steps(events, token_symbol)
     out_by: dict[str, list[_Step]] = defaultdict(list)
     in_by: dict[str, list[_Step]] = defaultdict(list)
@@ -186,9 +189,30 @@ def build_trail(
             f"{attributed_value:,.2f} of the {root_outflow:,.2f} that left the root is placed on a specific "
             f"transfer {deepest} hop(s) out; the rest stops at an earlier hop or is still in a wallet."
         )
+    others: dict[tuple[str | None, str | None], dict[str, float]] = {}
+    for event in events:
+        if event.from_address != root:
+            continue
+        if token_symbol is not None and event.token_symbol == token_symbol:
+            continue
+        row = others.setdefault((event.token_symbol, event.asset_standard), {"count": 0.0, "amount": 0.0})
+        row["count"] += 1
+        row["amount"] += event.amount
+
     return TrailReport(
         root=root,
         token_symbol=token_symbol,
+        other_outflows=[
+            TrailOtherOutflow(
+                token_symbol=symbol,
+                asset_standard=standard,
+                transfer_count=int(values["count"]),
+                total_amount=round(values["amount"], 6),
+            )
+            for (symbol, standard), values in sorted(
+                others.items(), key=lambda item: item[1]["count"], reverse=True
+            )
+        ],
         max_hops=max_hops,
         hops=hops,
         dust_links=dust_links,
