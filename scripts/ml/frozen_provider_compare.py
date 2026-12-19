@@ -94,6 +94,9 @@ def main() -> int:
     parser.add_argument("--provider", choices=("alchemy", "blockscout"), default="alchemy")
     parser.add_argument("--pages", type=int, default=10, help="pages per direction on the new side")
     parser.add_argument("--minutes", type=float, default=20.0, help="wall-clock budget")
+    parser.add_argument(
+        "--limit", type=int, default=0, help="score only the first N rows, to prove the harness on a few wallets"
+    )
     parser.add_argument("--cache", type=Path, default=Path("/tmp/frozen/provider_compare.sqlite3"))
     parser.add_argument("--frozen", default=str(FROZEN))
     parser.add_argument("--model", default=str(DEPLOYED))
@@ -119,6 +122,8 @@ def main() -> int:
     model = RiskModel.load(Path(args.model))
     payload = json.loads(Path(args.frozen).read_text())
     rows = payload["rows"]
+    if args.limit:
+        rows = rows[: args.limit]
     provider = WalletHistoryProvider(
         WalletHistoryCache(args.cache),
         budget=HistoryBudget(pages=2),
