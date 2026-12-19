@@ -128,6 +128,8 @@ def main() -> None:
             json.dumps(
                 {
                     "holdout_roc_auc": round(M.auc(np.array([1] * len(scam) + [0] * len(ordinary)), np.concatenate([scam, ordinary])), 4),
+                    "holdout_precision_at_5": round(M.precision_at_k(np.array([1] * len(scam) + [0] * len(ordinary)), np.concatenate([scam, ordinary]), min(5, len(scam) + len(ordinary))), 4),
+                    "holdout_precision_at_10": round(M.precision_at_k(np.array([1] * len(scam) + [0] * len(ordinary)), np.concatenate([scam, ordinary]), min(10, len(scam) + len(ordinary))), 4),
                     "holdout_precision_at_25": round(M.precision_at_k(np.array([1] * len(scam) + [0] * len(ordinary)), np.concatenate([scam, ordinary]), min(25, len(scam) + len(ordinary))), 4),
                 },
                 indent=2,
