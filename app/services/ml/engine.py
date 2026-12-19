@@ -95,8 +95,22 @@ class MlRiskEngine:
                     for event in events
                     if address in (event.from_address.lower(), event.to_address.lower())
                 ]
+                # The provider returns the wallet's recent transfers, so some of
+                # them are the transfers the case window already holds. A transfer
+                # is identified by its transaction hash and log index, and an
+                # overlap is merged once: counting it twice inflates the activity
+                # features and depresses the score by an amount that depends on how
+                # much of the wallet's history the case window happens to cover.
+                merged = list(case_events)
+                seen = {(event.tx_hash, event.log_index) for event in merged}
+                for event in extra:
+                    key = (event.tx_hash, event.log_index)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    merged.append(event)
                 profile_after = build_profiles(
-                    case_events + extra, narrow_block_window=narrow_block_window
+                    merged, narrow_block_window=narrow_block_window
                 ).get(address)
                 if profile_after is not None:
                     widened[address] = profile_after
