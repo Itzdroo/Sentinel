@@ -37,6 +37,7 @@ import random
 import time
 import zlib
 from collections.abc import Iterable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
@@ -60,6 +61,21 @@ TRC20_TRANSFER_TYPE = "Transfer"
 # credit table: a TRC-20 transfer lookup is 200, and anything unlisted is 80.
 TRC20_LOOKUP_CREDITS = 200
 DEFAULT_CALL_CREDITS = 80
+
+
+_CREDITS_SPENT: ContextVar[int] = ContextVar("tron_credits_spent", default=0)
+
+
+def reset_credits_spent() -> None:
+    """Start a fresh per-analysis credit tally for this context."""
+
+    _CREDITS_SPENT.set(0)
+
+
+def credits_spent() -> int:
+    """Credits this analysis has asked TronGrid for, counted as they are spent."""
+
+    return _CREDITS_SPENT.get()
 RATE_LIMIT_ATTEMPTS = 5
 MAX_RETRY_DELAY_SECONDS = 30.0
 
@@ -685,7 +701,9 @@ class TronClient:
             # credits per second, and a 200-credit transfer lookup costs more than
             # two of the 80-credit block reads it counts the same as.
             self._limiter.wait()
-            self._credits.wait(self._credit_cost(path))
+            cost = self._credit_cost(path)
+            self._credits.wait(cost)
+            _CREDITS_SPENT.set(_CREDITS_SPENT.get() + cost)
             try:
                 return self._send(method, url, params, body)
             except RpcQueryError as exc:
