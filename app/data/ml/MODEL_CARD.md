@@ -171,6 +171,14 @@ most favourable slice a real case could show, so the five-block figure is an upp
 performance rather than an estimate of it. A real trace's `from_block` is chosen by the user, usually
 the incident window, and has no reason to land on a wallet's busiest moment.
 
+**What these rows are not.** They were measured by rebuilding features offline from fetched
+histories, not by running the engine on a case, so they describe the artifact at several scoring widths
+rather than the deployed path. The deployed path scores differently: before 19 December it merged the
+case window with the fetched history without deduplicating, so every transfer in both was counted twice
+and widened scores were depressed by an amount that grew the more of a wallet's history the case window
+covered. That is fixed, but no end-to-end measurement of the deployed path exists yet, and until one
+does these numbers should not be quoted as what a deployed case scores.
+
 **Limits on the numbers.** Fetches cap at two pages, so the 30,000-block row holds a median of 19
 transfers; a real 30,000-block trace sees more events and its features would not be identical, so that
 row is directional. The widened column means "the wallet's whole fetched history", not its whole life,
