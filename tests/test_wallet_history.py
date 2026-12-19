@@ -148,3 +148,38 @@ def test_engine_asks_for_history_only_for_wallets_it_can_rank() -> None:
     # In an audit profile the root is ranked and therefore is worth one.
     assert HOP.lower() not in provider.asked
     assert sorted(provider.asked) == sorted([VICTIM.lower(), LEAF.lower()])
+
+
+def test_overlapping_history_is_not_counted_twice() -> None:
+    """A wallet's fetched history overlaps the case window, and the overlap is one transfer.
+
+    The provider returns the wallet's recent transfers, so some of them are the
+    transfers the case already has. Feeding both in without dedupe counts them
+    twice, which inflates the activity features and moves the score, so a
+    provider that returns exactly the case transfers must leave every score
+    unchanged.
+    """
+
+    from app.services.graph_builder import GraphConstructionFactory
+    from app.services.ml.engine import MlRiskEngine
+
+    case = _peeling_case()
+    graph = GraphConstructionFactory().build(case, max_depth=1)
+    engine = MlRiskEngine()
+    baseline = engine.assess(graph, case, [], target=VICTIM, profile="defi_audit")
+    assert baseline is not None
+
+    overlapping = {LEAF: [case[1]], VICTIM: [case[0]]}
+    widened = engine.assess(
+        graph,
+        case,
+        [],
+        target=VICTIM,
+        profile="defi_audit",
+        history_provider=StubProvider(overlapping),
+    )
+    assert widened is not None
+
+    before = {row.address: row.score for row in baseline.ranking}
+    after = {row.address: row.score for row in widened.ranking}
+    assert after == before
