@@ -154,8 +154,6 @@ class FlowAnalyzer:
         )
         metadata = AnalysisMetadata(
             chain=request.chain,
-            history_provider=self.wallet_history,
-            widen_limit=self.settings.ml_history_wallets,
             target=request.target,
             target_type=request.target_type,
             analysis_profile=request.analysis_profile,

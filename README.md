@@ -130,7 +130,6 @@ Settings are environment variables, read at startup:
 | `TRON_MAX_TRACE_ADDRESSES` | `30` | Addresses followed per TRON trace |
 | `TRON_MAX_ROWS_PER_ADDRESS` | `400` | TRC-20 transfers read per address before the trace says it truncated |
 | `TRON_CALLS_PER_SECOND` | `5` | Client-side ceiling on TRON API calls |
-| `MAX_BLOCK_RANGE` | `5` | Hard cap on blocks per request |
 | `ML_HISTORY_PAGES` | `2` | Pages of each ranked wallet's history fetched for scoring; `0` disables widening |
 | `ML_HISTORY_WALLETS` | `25` | Most wallets widened per case, chosen by their case-window score; `0` disables widening |
 | `BLOCK_CHUNK_SIZE` | `5000` | Log query size; large ranges split and retry automatically |
