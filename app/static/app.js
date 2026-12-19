@@ -64,6 +64,10 @@ async function loadChains() {
     }
     applyChainHints(chainSelect.value);
     chainSelect.addEventListener("change", () => applyChainHints(chainSelect.value));
+    const windowField = document.querySelector("#window");
+    if (windowField) {
+      windowField.addEventListener("input", () => renderWindowNote(chainMeta.get(chainSelect.value), windowField.value));
+    }
   } catch (error) {
     // Keep the default Ethereum option when the chain list cannot be loaded.
   }
@@ -85,9 +89,46 @@ function applyChainHints(key) {
     targetInput.minLength = chain.family === "tron" ? 34 : 42;
   }
   const windowInput = document.querySelector("#window");
-  if (windowInput && chain.default_block_window) {
-    windowInput.value = String(chain.default_block_window);
+  // The window is a duration, so switching chain must not carry a block count
+  // across: two Ethereum blocks is 24 seconds, which is eight TRON blocks.
+  if (windowInput && chain.default_window_seconds != null) {
+    windowInput.value = String(chain.default_window_seconds);
   }
+  renderWindowNote(chain, windowInput ? windowInput.value : null);
+}
+
+/**
+ * Say on the form when the chain cannot cover the window that was asked for.
+ *
+ * The detectors compare block numbers, so a duration becomes a block count, and
+ * a fast chain hits the cap: 24s is 2 blocks on Ethereum and 96 slots on
+ * Arbitrum, where the search stops at 60. A silently narrower window would mean
+ * the findings describe less time than the form says, so the form says it. The
+ * payload carries the same warning for anything reading the API.
+ */
+function renderWindowNote(chain, rawSeconds) {
+  const note = document.querySelector("#window-note");
+  if (!note || !chain) {
+    return;
+  }
+  const seconds = Number(rawSeconds);
+  const blockSeconds = Number(chain.block_seconds) || 12;
+  const cap = Number(chain.max_window_blocks) || 0;
+  const blocks = seconds > 0 ? Math.round(seconds / blockSeconds) : 0;
+  if (!cap || blocks <= cap) {
+    note.hidden = true;
+    note.textContent = "";
+    return;
+  }
+  const covered = Math.round(cap * blockSeconds * 10) / 10;
+  note.hidden = false;
+  note.textContent =
+    `${formatSeconds(seconds)} is ${blocks} blocks on ${chain.display_name || chain.key}; ` +
+    `the search stops at ${cap} blocks, so the findings cover ${formatSeconds(covered)}.`;
+}
+
+function formatSeconds(value) {
+  return Number.isInteger(value) ? `${value}s` : `${value.toFixed(1)}s`;
 }
 
 loadChains();
@@ -266,7 +307,7 @@ function renderPayload(payload) {
   renderStats(payload);
   renderMlRisk(payload.ml_risk);
   renderReport(payload.report);
-  renderFindings(payload.anomalies || []);
+  renderFindings(payload.anomalies || [], payload.rule_outcomes || []);
   renderWarnings(payload.metadata?.warnings || []);
   renderChart(payload);
 }
@@ -527,11 +568,29 @@ function renderStats(payload) {
   }));
 }
 
-function renderFindings(findings) {
+function renderFindings(findings, outcomes = []) {
   const unique = dedupeFindings(findings);
   if (!unique.length) {
     anomalyList.className = "finding-list muted";
-    anomalyList.textContent = "None";
+    // An empty panel that looks the same as a clean case is the worst output
+    // this tool can give, so say what each rule saw and why it declined.
+    const declined = (outcomes || []).filter((outcome) => !outcome.findings && outcome.note);
+    if (!declined.length) {
+      anomalyList.textContent = "None";
+      return;
+    }
+    anomalyList.replaceChildren(
+      ...declined.map((outcome) => {
+        const item = document.createElement("article");
+        item.className = "finding low";
+        const title = document.createElement("strong");
+        title.textContent = `${titleCase(outcome.rule)} - no finding`;
+        const why = document.createElement("div");
+        why.textContent = outcome.note;
+        item.append(title, why);
+        return item;
+      }),
+    );
     return;
   }
   anomalyList.className = "finding-list";
@@ -546,6 +605,12 @@ function renderFindings(findings) {
     const path = document.createElement("code");
     path.textContent = finding.path?.length ? finding.path.join(" -> ") : finding.node || "";
     item.append(title, description, path);
+    if (finding.partial) {
+      const partial = document.createElement("div");
+      partial.className = "finding-partial";
+      partial.textContent = finding.partial_note || "Computed from partial transfer data.";
+      item.append(partial);
+    }
     return item;
   }));
 }

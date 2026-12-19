@@ -4,7 +4,7 @@ import logging
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
-from app.core.chains import get_chain_config, resolve_rpc_url
+from app.core.chains import get_chain_config, resolve_rpc_url, window_blocks_for
 from app.core.config import APP_DIR, Settings
 from app.core.exceptions import AnalyzerError, DecodeError
 from app.models.schemas import AnalysisMetadata, AnalyzeRequest, DecodedTransferEvent, SankeyPayload
@@ -132,6 +132,18 @@ class FlowAnalyzer:
 
         graph = self.graph_factory.build(decoded_events, max_depth=request.max_depth)
         coverage = build_coverage(ingestion_result, decoded_events, root=request.target)
+        # The window is a duration; the detectors compare block numbers. This is
+        # the one place the conversion happens, so every rule and every feature
+        # sees the same window on the same chain.
+        window_blocks, window_capped = window_blocks_for(request.chain, request.narrow_window_seconds)
+        if window_capped:
+            warnings.append(
+                f"The {request.narrow_window_seconds:g}s window is {window_blocks} blocks on "
+                f"{request.chain}, which is the cap; a wider window would not be searched."
+            )
+        partial_wallets = frozenset(
+            str(item.address).lower() for item in coverage.truncated if getattr(item, "address", None)
+        )
         conservation = self._conservation(client, ingestion_result, decoded_events, request)
         trail = build_trail(
             decoded_events,
@@ -144,8 +156,9 @@ class FlowAnalyzer:
         feature_result = self.feature_store.analyze(
             graph,
             decoded_events,
-            narrow_block_window=request.narrow_block_window,
+            narrow_block_window=window_blocks,
             thresholds=request.thresholds,
+            partial_wallets=partial_wallets,
         )
         anomalies = feature_result.findings
         finding_counts = Counter(f"{finding.type}:{finding.severity}" for finding in anomalies)
@@ -192,6 +205,7 @@ class FlowAnalyzer:
         payload.conservation = conservation
         payload.trail = trail
         payload.wallet_features = feature_result.wallet_features
+        payload.rule_outcomes = feature_result.rule_outcomes
         payload.ml_risk = self.ml_risk.assess(
             graph,
             decoded_events,
@@ -204,7 +218,7 @@ class FlowAnalyzer:
                 for role in report.protocol_roles
                 if role.role in {"swap_router_candidate", "liquidity_pool_candidate"}
             },
-            narrow_block_window=request.narrow_block_window,
+            narrow_block_window=window_blocks,
             chain=request.chain,
             history_provider=self.wallet_history,
             widen_limit=self.settings.ml_history_wallets,

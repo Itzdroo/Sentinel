@@ -5,7 +5,13 @@ from dataclasses import dataclass
 
 import networkx as nx
 
-from app.models.schemas import AnomalyFinding, DecodedTransferEvent, HeuristicThresholds, WalletFeatureVector
+from app.models.schemas import (
+    AnomalyFinding,
+    DecodedTransferEvent,
+    HeuristicThresholds,
+    RuleOutcome,
+    WalletFeatureVector,
+)
 from app.services.heuristics import ForensicsHeuristicsEngine
 
 
@@ -17,6 +23,7 @@ class FeatureStoreResult:
     schema_version: str
     wallet_features: list[WalletFeatureVector]
     findings: list[AnomalyFinding]
+    rule_outcomes: list[RuleOutcome]
 
 
 class FeatureStore:
@@ -32,18 +39,28 @@ class FeatureStore:
         *,
         narrow_block_window: int = 2,
         thresholds: HeuristicThresholds | None = None,
+        partial_wallets: frozenset[str] = frozenset(),
     ) -> FeatureStoreResult:
         findings = self.heuristics.analyze(
             graph,
             events,
             narrow_block_window=narrow_block_window,
             thresholds=thresholds,
+            partial_wallets=partial_wallets,
         )
         features = self.extract_wallet_features(events, narrow_block_window=narrow_block_window)
+        outcomes = self.heuristics.diagnose(
+            graph,
+            events,
+            narrow_block_window=narrow_block_window,
+            thresholds=thresholds,
+            findings=findings,
+        )
         return FeatureStoreResult(
             schema_version=FEATURE_SCHEMA_VERSION,
             wallet_features=features,
             findings=findings,
+            rule_outcomes=outcomes,
         )
 
     @staticmethod

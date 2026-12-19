@@ -829,3 +829,14 @@ html[data-theme="editorial"] .rank-row {
   .toolbar { flex-wrap: wrap; gap: 8px; }
   .toolbar-actions { width: 100%; justify-content: flex-start; }
 }
+
+.finding-partial { margin-top: 6px; font-size: 12px; opacity: 0.8; font-style: italic; }
+
+/* The window a chain cannot cover: on the form, where the number was typed. */
+.window-note {
+  grid-column: 1 / -1;
+  margin: -4px 0 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--accent);
+}
