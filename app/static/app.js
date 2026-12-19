@@ -9,6 +9,7 @@ const state = {
   positions: null,
   transform: null,
   legendDismissed: false,
+  sankeySummary: null,
   candidateListExpanded: false,
   selectedCandidate: null,
   svg: null,
@@ -287,10 +288,13 @@ function renderGraphBanner(payload) {
   const title = document.createElement("strong");
   title.textContent = payload.report?.title || "Graph";
 
+  const sankeySummary = state.mode === "sankey" ? state.sankeySummary : null;
   const focusBtn = document.createElement("button");
   focusBtn.type = "button";
   focusBtn.className = "focus-control";
-  focusBtn.textContent = `Focus: root + ${state.focusDepth} hop${state.focusDepth === 1 ? "" : "s"} \u00b7 ${shownWallets} of ${totalWallets} wallets`;
+  focusBtn.textContent = sankeySummary
+    ? `Sankey: ${sankeySummary.drawn} wallets drawn \u00b7 ${sankeySummary.grouped} grouped \u00b7 ${totalWallets} in the case`
+    : `Focus: root + ${state.focusDepth} hop${state.focusDepth === 1 ? "" : "s"} \u00b7 ${shownWallets} of ${totalWallets} wallets`;
   focusBtn.title = "Click a wallet to open its neighbours. Click here to fold the graph back to the default focus.";
   focusBtn.addEventListener("click", () => resetFocus());
 
@@ -302,7 +306,12 @@ function renderGraphBanner(payload) {
       ? ` Blocks ${metadata.from_block}-${metadata.to_block}, ${timelineStart || "start"} to ${timelineEnd || "end"}.`
       : "";
   const openedText = opened && opened < 10 ? ` ${opened} wallet${opened === 1 ? "" : "s"} opened by hand.` : "";
-  summary.textContent = `${payload.report?.summary || "No summary available."}${timelineText} Click a wallet to open its neighbours.${openedText}`;
+  const groupingText = sankeySummary
+    ? ` Sankey draws flow downstream of the root: ${sankeySummary.drawn} wallets drawn, ${sankeySummary.grouped} grouped into labelled buckets${
+        sankeySummary.undrawn ? `, ${sankeySummary.undrawn} wallets that only send into the first hop are drawn in Node Link` : ""
+      }.`
+    : "";
+  summary.textContent = `${payload.report?.summary || "No summary available."}${timelineText} Click a wallet to open its neighbours.${openedText}${groupingText}`;
   graphBanner.append(titleRow, summary);
 }
 
@@ -739,6 +748,7 @@ function isVenueNode(node) {
 }
 
 function nodeRoleClass(node) {
+  if (node.isBucket) return "role-bucket";
   if (node.isExit) return "role-exit";
   if (node.isRoot) return "role-root";
   if (node.isFinding) return "role-finding";
@@ -747,10 +757,11 @@ function nodeRoleClass(node) {
 }
 
 function labelsByDefault(node) {
-  return Boolean(node.isRoot || node.isExit || node.isFinding || node.rank) || node.id === state.selected;
+  return Boolean(node.isRoot || node.isExit || node.isFinding || node.rank || node.isBucket) || node.id === state.selected;
 }
 
 function nodeLabelText(node) {
+  if (node.isBucket) return `${node.memberCount} wallets`;
   const address = shortAddress(node.rawId || node.id);
   if (node.isExit) return `exit hop \u00b7 ${address}`;
   if (node.isRoot) return `root \u00b7 ${address}`;
@@ -973,6 +984,7 @@ function addFlowMarker(svg) {
 }
 
 function renderNodeLink(graph, visible, animate) {
+  state.sankeySummary = null;
   const visibleNodes = graph.nodes.filter((node) => visible.has(node.id));
   fitChartHeight(visibleNodes, Math.max(320, Math.floor(chart.getBoundingClientRect().width || 640)));
   const { width, height } = chartSize();
@@ -1087,27 +1099,222 @@ function renderNodeLink(graph, visible, animate) {
   }
 }
 
+// A Sankey only carries flow that moves downstream, so this view draws the
+// root's forward flow and groups the tail of every layer into one labelled
+// bucket. Two things make a real case unreadable otherwise: a wallet that only
+// receives a few hundred dust deposits (a fan-in the Sankey cannot draw, which
+// also stretched one node to the full height of the chart) and a layer of 400
+// wallets that each drew a one-pixel bar. The budget keeps the busiest layer
+// at nine drawn wallets plus a bucket that says how many wallets it stands for.
+const SANKEY_LAYER_BUDGET = 9;
+const SANKEY_BUCKET_PREFIX = "group:";
+// A traced case spans five orders of magnitude: 3 USDT of dust next to a hub
+// that moves half a million in the same window. A linear band makes every
+// small flow invisible, so the drawing uses the square root of the value and
+// every tooltip keeps the exact amount. The legend says so.
+function sankeyScale(value) {
+  return Math.sqrt(Math.max(0, Number(value) || 0));
+}
+
+function sankeyView(graph, visible) {
+  const forward = [];
+  graph.edges.forEach((edge) => {
+    const from = graph.byId.get(edge.source);
+    const to = graph.byId.get(edge.target);
+    if (!from || !to || !visible.has(from.id) || !visible.has(to.id)) return;
+    if (to.hops === from.hops + 1) forward.push({ edge, from, to });
+  });
+
+  const inflow = new Map();
+  const outflow = new Map();
+  forward.forEach(({ edge, from, to }) => {
+    inflow.set(to.id, (inflow.get(to.id) || 0) + edge.value);
+    outflow.set(from.id, (outflow.get(from.id) || 0) + edge.value);
+  });
+  const weight = (id) => Math.max(inflow.get(id) || 0, outflow.get(id) || 0);
+
+  const inDag = new Set();
+  forward.forEach(({ from, to }) => {
+    inDag.add(from.id);
+    inDag.add(to.id);
+  });
+
+  // The root, the exit hop, the rule findings and the top-ranked wallets are
+  // the reason the graph exists, so they are drawn first together with the
+  // path that reaches them; the rest of each layer is filled by value moved.
+  const keep = new Set();
+  const rootId = graph.meta?.root;
+  if (rootId && inDag.has(rootId)) keep.add(rootId);
+  const addWithPath = (id) => {
+    let cursor = id;
+    let guard = 0;
+    while (cursor && !keep.has(cursor) && guard < 40) {
+      keep.add(cursor);
+      cursor = graph.parents.get(cursor);
+      guard += 1;
+    }
+  };
+  graph.nodes
+    .filter((node) => inDag.has(node.id) && (node.isExit || node.isFinding || (node.rank && node.rank <= 5)))
+    .forEach((node) => addWithPath(node.id));
+
+  const opened = new Set();
+  graph.nodes.forEach((node) => {
+    if (!inDag.has(node.id)) return;
+    if (!state.expanded.has(node.id) && state.selected !== node.id) return;
+    opened.add(node.id);
+    (graph.adjacency.get(node.id) || []).forEach((neighbour) => opened.add(neighbour));
+  });
+  graph.nodes.filter((node) => opened.has(node.id) && inDag.has(node.id)).forEach((node) => addWithPath(node.id));
+
+  const layers = d3.group(graph.nodes.filter((node) => inDag.has(node.id)), (node) => node.hops);
+  Array.from(layers.keys())
+    .sort((a, b) => a - b)
+    .forEach((hop) => {
+      const ranked = layers
+        .get(hop)
+        .slice()
+        .sort((a, b) => Number(opened.has(b.id)) - Number(opened.has(a.id)) || weight(b.id) - weight(a.id));
+      let drawn = ranked.filter((node) => keep.has(node.id)).length;
+      for (const node of ranked) {
+        if (drawn >= SANKEY_LAYER_BUDGET) break;
+        if (keep.has(node.id)) continue;
+        keep.add(node.id);
+        drawn += 1;
+      }
+    });
+
+  const groups = new Map();
+  graph.nodes.forEach((node) => {
+    if (!inDag.has(node.id) || keep.has(node.id)) return;
+    const bucket = groups.get(node.hops) || { hop: node.hops, members: [] };
+    bucket.members.push(node);
+    groups.set(node.hops, bucket);
+  });
+
+  const idFor = (id, hops) => (keep.has(id) ? id : `${SANKEY_BUCKET_PREFIX}${hops}`);
+
+  const linkMap = new Map();
+  forward.forEach(({ edge, from, to }) => {
+    const sourceId = idFor(from.id, from.hops);
+    const targetId = idFor(to.id, to.hops);
+    if (sourceId === targetId) return;
+    const key = `${sourceId}|${targetId}`;
+    const existing = linkMap.get(key);
+    if (existing) {
+      existing.value += edge.value;
+      existing.count += edge.count || 1;
+      if (edge.txHashes?.length) existing.txHashes.push(...edge.txHashes);
+      return;
+    }
+    linkMap.set(key, {
+      source: sourceId,
+      target: targetId,
+      value: edge.value,
+      amount: edge.value,
+      count: edge.count || 1,
+      txHashes: edge.txHashes ? [...edge.txHashes] : [],
+      token: edge.token || "",
+    });
+  });
+  const links = Array.from(linkMap.values()).map((link) => ({ ...link, value: sankeyScale(link.amount) }));
+  const used = new Set();
+  links.forEach((link) => {
+    used.add(link.source);
+    used.add(link.target);
+  });
+
+  const nodes = graph.nodes.filter((node) => keep.has(node.id) && used.has(node.id)).map((node) => ({ ...node }));
+  groups.forEach((bucket) => {
+    const id = `${SANKEY_BUCKET_PREFIX}${bucket.hop}`;
+    if (!used.has(id)) return;
+    const members = bucket.members.slice().sort((a, b) => weight(b.id) - weight(a.id));
+    nodes.push({
+      id,
+      rawId: id,
+      label: `${members.length} wallets`,
+      hops: bucket.hop,
+      isBucket: true,
+      memberCount: members.length,
+      members,
+      total_in: members.reduce((sum, member) => sum + (Number(member.total_in) || 0), 0),
+      total_out: members.reduce((sum, member) => sum + (Number(member.total_out) || 0), 0),
+      value: members.reduce((sum, member) => sum + weight(member.id), 0),
+      role: null,
+      tags: [],
+      risk_score: 0,
+      isRoot: false,
+      isExit: false,
+      isFinding: false,
+      rank: null,
+    });
+  });
+
+  // A drawn wallet can still have inbound transfers from wallets that are not
+  // drawn: money moving back into the first hop, which a left-to-right Sankey
+  // has nowhere to put. It is counted and named on the node rather than lost.
+  const drawnIds = new Set(nodes.map((node) => node.id));
+  const hiddenIn = new Map();
+  graph.edges.forEach((edge) => {
+    const from = graph.byId.get(edge.source);
+    const to = graph.byId.get(edge.target);
+    if (!from || !to || !visible.has(from.id) || !visible.has(to.id)) return;
+    if (!drawnIds.has(to.id) || drawnIds.has(from.id)) return;
+    const entry = hiddenIn.get(to.id) || { transfers: 0, wallets: new Set() };
+    entry.transfers += edge.count || 1;
+    entry.wallets.add(from.id);
+    hiddenIn.set(to.id, entry);
+  });
+  nodes.forEach((node) => {
+    if (node.isBucket) {
+      const top = node.members.slice(0, 3).map((member) => shortAddress(member.rawId || member.id));
+      node.sankeyNote = `Grouped: ${node.memberCount} wallets, ${formatAmount(node.value)} moved${
+        top.length ? `, largest ${top.join(", ")}` : ""
+      }`;
+      return;
+    }
+    const hidden = hiddenIn.get(node.id);
+    if (!hidden) return;
+    node.sankeyNote = `${hidden.transfers} transfer${hidden.transfers === 1 ? "" : "s"} in from ${hidden.wallets.size} wallet${
+      hidden.wallets.size === 1 ? "" : "s"
+    } not drawn here (see Node Link)`;
+  });
+
+  const undrawn = graph.nodes.filter((node) => visible.has(node.id) && !inDag.has(node.id));
+  return {
+    nodes,
+    links,
+    rooted: Boolean(rootId && inDag.has(rootId)),
+    drawn: nodes.filter((node) => !node.isBucket).length,
+    grouped: nodes.filter((node) => node.isBucket).reduce((sum, node) => sum + node.memberCount, 0),
+    undrawn: undrawn.length,
+    total: graph.nodes.length,
+  };
+}
+
 function renderSankey(graph, visible, animate) {
   chart.style.height = "";
   chart.style.minHeight = "";
   const { width, height } = chartSize();
-  const { svg, viewport } = resetSvg(width, height);
+  const view = sankeyView(graph, visible);
+  state.sankeySummary = view;
 
-  const nodes = graph.nodes.filter((node) => visible.has(node.id)).map((node) => ({ ...node }));
-  const index = new Map(nodes.map((node, position) => [node.id, position]));
-  const links = [];
-  graph.edges.forEach((edge) => {
-    if (!visible.has(edge.source) || !visible.has(edge.target)) return;
-    const from = graph.byId.get(edge.source);
-    const to = graph.byId.get(edge.target);
-    if (!from || !to || to.hops <= from.hops) return;
-    links.push({ ...edge, source: index.get(edge.source), target: index.get(edge.target), value: Math.max(edge.value, 1e-9) });
-  });
-
-  if (!links.length || nodes.length < 2) {
+  // Without a root in the forward flow there is nothing to lay out left to
+  // right, so the node-link view draws the case instead.
+  if (!view.rooted || !view.links.length || view.nodes.length < 2) {
     renderNodeLink(graph, visible, animate);
     return;
   }
+
+  const { svg, viewport } = resetSvg(width, height);
+  const nodes = view.nodes;
+  const index = new Map(nodes.map((node, position) => [node.id, position]));
+  const links = view.links.map((link) => ({
+    ...link,
+    source: index.get(link.source),
+    target: index.get(link.target),
+    value: Math.max(link.value, 1e-9),
+  }));
 
   let laid;
   try {
@@ -1129,6 +1336,7 @@ function renderSankey(graph, visible, animate) {
   const opacityScale = d3.scaleSqrt().domain([0, maxValue]).range([0.2, 0.85]);
   const position = new Map();
   laid.nodes.forEach((node) => {
+    node.r = 6;
     position.set(node.id, { x: (node.x0 + node.x1) / 2, y: (node.y0 + node.y1) / 2, r: 6 });
   });
   state.positions = position;
@@ -1173,10 +1381,11 @@ function renderSankey(graph, visible, animate) {
     .text(nodeLabelText);
 
   node.append("title").text(nodeTooltip);
-  placeDefaultLabels(node, position);
+  placeSankeyLabels(node, width);
 
   node.on("click", (event, item) => {
     event.stopPropagation();
+    if (item.isBucket) return;
     toggleWalletFocus(item.id);
   });
 
@@ -1193,6 +1402,40 @@ function renderSankey(graph, visible, animate) {
 
     link.attr("stroke-opacity", 0).transition().duration(520).ease(d3.easeCubicOut).attr("stroke-opacity", (item) => opacityScale(item.value));
   }
+}
+
+// Sankey labels sit beside their bar, so they only collide vertically: keep the
+// important ones in priority order and drop the rest rather than stack text.
+function placeSankeyLabels(selection, width) {
+  const priority = (node) => {
+    if (node.isRoot) return 0;
+    if (node.isExit) return 1;
+    if (node.rank) return 1 + node.rank;
+    if (node.isBucket) return 8;
+    if (node.isFinding) return 9;
+    return 20;
+  };
+  const placed = [];
+  selection
+    .sort((a, b) => priority(a) - priority(b))
+    .each(function (item) {
+      const label = d3.select(this).select(".node-label");
+      const text = label.text() || "";
+      const anchor = label.attr("text-anchor");
+      const x = Number(label.attr("x"));
+      const y = Number(label.attr("y"));
+      const labelWidth = text.length * 5.7;
+      const left = anchor === "end" ? x - labelWidth : x;
+      const box = { left, right: left + labelWidth, top: y - 7, bottom: y + 6 };
+      const inside = box.left > 2 && box.right < width - 2;
+      const clash = placed.some((other) => box.left < other.right && other.left < box.right && box.top < other.bottom && other.top < box.bottom);
+      if (!inside || clash) {
+        label.classed("is-shown", false);
+        return;
+      }
+      placed.push(box);
+      label.classed("is-shown", true);
+    });
 }
 
 function toggleWalletFocus(id) {
@@ -1231,7 +1474,16 @@ function renderLegendOverlay() {
     <div class="legend-item"><span class="legend-dot role-finding"></span> Rule finding</div>
     <div class="legend-item"><span class="legend-dot role-venue"></span> Exchange / bridge</div>
     <div class="legend-item"><span class="legend-dot role-plain"></span> Wallet</div>
-    <div class="legend-item legend-line"><span></span> width and opacity = value moved</div>
+    ${
+      state.mode === "sankey" && state.sankeySummary
+        ? '<div class="legend-item"><span class="legend-dot role-bucket"></span> Grouped wallets (count on the label)</div>'
+        : ""
+    }
+    <div class="legend-item legend-line"><span></span> ${
+      state.mode === "sankey"
+        ? "band width = square root of value moved, exact amount on hover"
+        : "width and opacity = value moved"
+    }</div>
   `;
 
   legend.querySelector(".graph-legend-close").addEventListener("click", () => {
@@ -1301,7 +1553,7 @@ function chartSize() {
 function linkTooltip(edge) {
   const tx = edge.txHashes?.length ? edge.txHashes.slice(0, 5).join("\n") : "";
   const token = edge.token ? `${edge.token} ` : "";
-  return `${token}${formatAmount(edge.value)}\nTransfers: ${edge.count}${tx ? `\n${tx}` : ""}`;
+  return `${token}${formatAmount(edge.amount ?? edge.value)}\nTransfers: ${edge.count}${tx ? `\n${tx}` : ""}`;
 }
 
 function nodeTooltip(item) {
@@ -1309,7 +1561,13 @@ function nodeTooltip(item) {
   const risk = item.risk_score ? `\nRisk: ${Math.round(item.risk_score * 100)}%` : "";
   const subtitle = item.subtitle ? `\n${item.subtitle}` : "";
   const hint = item.report_hint ? `\n${item.report_hint}` : "";
-  return `${item.rawId || item.id}${subtitle}\nIn: ${formatAmount(item.total_in)}\nOut: ${formatAmount(item.total_out)}${role}${risk}${hint}`;
+  const note = item.sankeyNote ? `\n${item.sankeyNote}` : "";
+  if (item.isBucket) {
+    return `${item.memberCount} wallets grouped\nIn: ${formatAmount(item.total_in)}\nOut: ${formatAmount(
+      item.total_out,
+    )}${note}`;
+  }
+  return `${item.rawId || item.id}${subtitle}\nIn: ${formatAmount(item.total_in)}\nOut: ${formatAmount(item.total_out)}${role}${risk}${hint}${note}`;
 }
 
 function downloadJson(value, fileName) {
@@ -1573,8 +1831,22 @@ function showGraphPopup(event, item, payload) {
   const report = payload.report || {};
   const metadata = payload.metadata || {};
   graphPopup.classList.remove("hidden");
+  if (item.isBucket) {
+    graphPopup.innerHTML = `
+    <strong>Group of wallets</strong>
+    <div class="popup-title">${escapeHtml(`${item.memberCount} wallets`)}</div>
+    <div class="popup-line">${escapeHtml(item.sankeyNote || "")}</div>
+    <div class="popup-meta">In: ${escapeHtml(formatAmount(item.total_in))}</div>
+    <div class="popup-meta">Out: ${escapeHtml(formatAmount(item.total_out))}</div>
+    <div class="popup-hint">Switch to Node Link to see each wallet</div>
+  `;
+    moveGraphPopup(event, item);
+    return;
+  }
   graphPopup.innerHTML = `
-    <strong>${escapeHtml(item.kind === "transaction" ? "Transaction" : "Wallet")}</strong>
+    <strong>${escapeHtml(
+      item.isBucket ? "Group of wallets" : item.kind === "transaction" ? "Transaction" : "Wallet",
+    )}</strong>
     <div class="popup-title">${escapeHtml(item.label || item.id)}</div>
     <div class="popup-subtitle">${escapeHtml(item.subtitle || item.detail || "")}</div>
     <div class="popup-line">${escapeHtml(item.report_hint || report.summary || "")}</div>
@@ -1583,7 +1855,9 @@ function showGraphPopup(event, item, payload) {
     <div class="popup-meta">Type: ${escapeHtml(item.kind || "wallet")}</div>
     <div class="popup-meta">Report: ${escapeHtml(report.title || "Investigation")}</div>
     <div class="popup-meta">Mode: ${escapeHtml(titleCase(metadata.analysis_profile || ""))}</div>
-    <div class="popup-hint">Click to open its neighbours</div>
+    <div class="popup-hint">${
+      item.isBucket ? "Grouped by value: switch to Node Link to see each wallet" : "Click to open its neighbours"
+    }</div>
   `;
   moveGraphPopup(event, item);
 }
