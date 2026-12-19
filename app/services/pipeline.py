@@ -169,7 +169,9 @@ class FlowAnalyzer:
                 if role.role in {"swap_router_candidate", "liquidity_pool_candidate"}
             },
             narrow_block_window=request.narrow_block_window,
+            chain=request.chain,
             history_provider=self.wallet_history,
+            widen_limit=self.settings.ml_history_wallets,
         )
         if payload.ml_risk and payload.ml_risk.exit_hop:
             hop = payload.ml_risk.exit_hop

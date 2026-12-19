@@ -40,7 +40,7 @@ def test_budget_is_bounded() -> None:
 def test_provider_fetches_once_and_caches(tmp_path: Path) -> None:
     calls: list[str] = []
 
-    def fetcher(address: str, pages: int) -> list[dict]:
+    def fetcher(address: str, pages: int, base_url: str | None = None) -> list[dict]:
         calls.append(address)
         return []
 
@@ -55,7 +55,7 @@ def test_provider_fetches_once_and_caches(tmp_path: Path) -> None:
 def test_disabled_budget_never_fetches(tmp_path: Path) -> None:
     calls: list[str] = []
 
-    def fetcher(address: str, pages: int) -> list[dict]:
+    def fetcher(address: str, pages: int, base_url: str | None = None) -> list[dict]:
         calls.append(address)
         return []
 
@@ -89,12 +89,23 @@ def test_rows_convert_to_events() -> None:
 class StubProvider:
     """Stands in for the fetch layer: a fixed history per address."""
 
-    def __init__(self, extra: dict[str, list[DecodedTransferEvent]]) -> None:
+    def __init__(
+        self,
+        extra: dict[str, list[DecodedTransferEvent]],
+        *,
+        chains: tuple[str, ...] = ("ethereum",),
+    ) -> None:
         self.extra = extra
         self.asked: list[str] = []
+        self.chains = chains
+        self.asked_chains: list[str] = []
 
-    def history(self, address: str) -> list[DecodedTransferEvent]:
+    def supports(self, chain: str) -> bool:
+        return chain.lower() in self.chains
+
+    def history(self, address: str, chain: str = "ethereum") -> list[DecodedTransferEvent]:
         self.asked.append(address)
+        self.asked_chains.append(chain)
         return self.extra.get(address.lower(), [])
 
 
@@ -148,3 +159,78 @@ def test_engine_asks_for_history_only_for_wallets_it_can_rank() -> None:
     # In an audit profile the root is ranked and therefore is worth one.
     assert HOP.lower() not in provider.asked
     assert sorted(provider.asked) == sorted([VICTIM.lower(), LEAF.lower()])
+
+
+def test_provider_refuses_a_chain_it_cannot_read(tmp_path: Path) -> None:
+    calls: list[str] = []
+
+    def fetcher(address: str, pages: int, base_url: str | None = None) -> list[dict]:
+        calls.append(address)
+        return []
+
+    provider = WalletHistoryProvider(WalletHistoryCache(tmp_path / "history.db"), fetcher=fetcher)
+    assert provider.supports("ethereum") is True
+    assert provider.supports("tron") is False
+    assert provider.history("TXyz", "tron") == []
+    assert calls == [], "a chain with no endpoint must not spend a request"
+
+
+def test_disabled_budget_supports_nothing(tmp_path: Path) -> None:
+    provider = WalletHistoryProvider(
+        WalletHistoryCache(tmp_path / "history.db"), budget=HistoryBudget(pages=0)
+    )
+    assert provider.supports("ethereum") is False
+
+
+def test_engine_marks_the_note_when_the_case_chain_cannot_be_widened() -> None:
+    from app.services.graph_builder import GraphConstructionFactory
+    from app.services.ml.engine import MlRiskEngine
+
+    case = _peeling_case()
+    provider = StubProvider({}, chains=("ethereum",))
+    assessment = MlRiskEngine().assess(
+        GraphConstructionFactory().build(case, max_depth=1),
+        case,
+        [],
+        target=VICTIM,
+        profile="defi_audit",
+        chain="tron",
+        history_provider=provider,
+    )
+    assert assessment is not None
+    assert provider.asked == [], "an unsupported chain must not be fetched at all"
+    assert "available on Ethereum only" in assessment.note
+
+
+def test_engine_spends_the_widening_budget_on_the_wallets_it_would_rank() -> None:
+    from app.services.graph_builder import GraphConstructionFactory
+    from app.services.ml.engine import MlRiskEngine
+
+    # A root paying eight leaves: nine wallets are eligible in an audit profile.
+    leaves = ["0x" + f"{index:040x}" for index in range(10, 18)]
+    case = [event(VICTIM, leaf, 10.0, 200 + index) for index, leaf in enumerate(leaves)]
+    graph = GraphConstructionFactory().build(case, max_depth=1)
+    provider = StubProvider({})
+    MlRiskEngine().assess(
+        graph, case, [], target=VICTIM, profile="defi_audit", history_provider=provider, widen_limit=3
+    )
+    assert len(provider.asked) == 3
+    assert len(set(provider.asked)) == 3
+
+
+def test_engine_widening_is_off_at_zero() -> None:
+    from app.services.graph_builder import GraphConstructionFactory
+    from app.services.ml.engine import MlRiskEngine
+
+    case = _peeling_case()
+    provider = StubProvider({LEAF: [event(LEAF, "0x" + "9" * 40, 1.0, 60)]})
+    MlRiskEngine().assess(
+        GraphConstructionFactory().build(case, max_depth=1),
+        case,
+        [],
+        target=VICTIM,
+        profile="defi_audit",
+        history_provider=provider,
+        widen_limit=0,
+    )
+    assert provider.asked == []

@@ -53,7 +53,9 @@ class MlRiskEngine:
         *,
         target: str,
         profile: str = "incident_response",
+        chain: str = "ethereum",
         history_provider=None,
+        widen_limit: int = MAX_RANKED,
         exchange_addresses: frozenset[str] = frozenset(),
         protocol_addresses: frozenset[str] = frozenset(),
         narrow_block_window: int = 2,
@@ -78,42 +80,53 @@ class MlRiskEngine:
             # The root is the victim in incident response: reported as the case
             # target, never scored as a suspect. Audit profiles review it.
             excluded.add(target.lower())
-        if history_provider is not None:
-            # Widen only the wallets that can appear in the ranking: each page of
-            # history is an API call, and a counterparty nobody will ever read is
-            # not worth one. A wallet whose history cannot be fetched keeps its
-            # case-window features rather than being dropped or scored on nothing.
-            widened = {}
-            for address in profiles:
-                if address in excluded:
-                    continue
-                extra = history_provider.history(address)
-                if not extra:
-                    continue
-                case_events = [
-                    event
-                    for event in events
-                    if address in (event.from_address.lower(), event.to_address.lower())
-                ]
-                profile_after = build_profiles(
-                    case_events + extra, narrow_block_window=narrow_block_window
-                ).get(address)
-                if profile_after is not None:
-                    widened[address] = profile_after
-            profiles.update(widened)
-
         node_lookup = _lowercase_nodes(graph)
         # Incident response walks down from the exit hop; the audit profiles
         # review the whole traced graph, so every wallet is eligible there.
         downstream_only = exit_hop is not None and profile == "incident_response"
 
-        scored: list[tuple[float, str, list[Driver], int | None, list[str]]] = []
-        for address, profile in profiles.items():
+        # Which wallets can actually appear in the ranking, with their hop
+        # count. Widening costs at least one API call per wallet, so the budget
+        # is spent only on these and never on a counterparty nobody will read.
+        eligible: list[tuple[str, int | None]] = []
+        for address in profiles:
             if address in excluded:
                 continue
             hops = _hops_from(graph, node_lookup, exit_hop.address, address) if downstream_only else None
             if downstream_only and hops is None:
                 continue
+            eligible.append((address, hops))
+
+        widened = 0
+        window_only = False
+        if history_provider is not None and eligible:
+            if not history_provider.supports(chain):
+                # The provider reads one chain's explorer. Scoring a wallet on a
+                # different chain's history would be worse than not widening, so
+                # the case keeps its own window and the note says so.
+                window_only = True
+            else:
+                for address in _widening_targets(eligible, profiles, self.model, widen_limit):
+                    extra = history_provider.history(address, chain)
+                    if not extra:
+                        # Unfetchable history leaves the wallet on its case
+                        # window rather than dropping it from the ranking.
+                        continue
+                    case_events = [
+                        event
+                        for event in events
+                        if address in (event.from_address.lower(), event.to_address.lower())
+                    ]
+                    profile_after = build_profiles(
+                        case_events + extra, narrow_block_window=narrow_block_window
+                    ).get(address)
+                    if profile_after is not None:
+                        profiles[address] = profile_after
+                        widened += 1
+
+        scored: list[tuple[float, str, list[Driver], int | None, list[str]]] = []
+        for address, hops in eligible:
+            profile = profiles[address]
             score, drivers = self.model.score(profile.features)
             scored.append((score, address, drivers, hops, profile.tx_hashes))
 
@@ -151,7 +164,15 @@ class MlRiskEngine:
             exit_hop=exit_hop,
             ranking=ranking,
             wallets_scored=len(profiles),
-            note=_note(exit_hop, len(ranking), self.model, len(findings)),
+            note=_note(
+                exit_hop,
+                len(ranking),
+                self.model,
+                len(findings),
+                widened=widened,
+                window_only=window_only,
+                chain=chain,
+            ),
         )
 
 
@@ -170,6 +191,33 @@ def _hops_from(graph: nx.DiGraph, node_lookup: dict[str, str], source: str, addr
         return None
     # The graph alternates wallet and transaction nodes, so two edges are one hop.
     return max(1, math.ceil(edges / 2))
+
+
+def _widening_targets(
+    eligible: list[tuple[str, int | None]],
+    profiles: dict,
+    model: RiskModel,
+    limit: int,
+) -> list[str]:
+    """The wallets worth spending a history fetch on.
+
+    Every wallet that can appear in the ranking is scored on its case window
+    first, and only the best ``limit`` of those are widened. That keeps the
+    fetch count flat as a case grows, which is what the deployed cap needs: a
+    400-wallet case would otherwise make 400 API calls inside one request. The
+    cost is that a wallet outside this pre-selection keeps its case-window
+    features, so widening cannot promote it into the visible ranking; the
+    ranking it is compared against is the same one a deployment without
+    widening would have shown.
+    """
+
+    if limit <= 0:
+        return []
+    scored = sorted(
+        ((model.score(profiles[address].features)[0], address) for address, _ in eligible),
+        key=lambda row: (-row[0], row[1]),
+    )
+    return [address for _, address in scored[:limit]]
 
 
 def _band(score: float, model: RiskModel) -> str:
@@ -192,7 +240,16 @@ def _format_value(driver: Driver) -> str:
     return f"{driver.value:g}"
 
 
-def _note(exit_hop: ExitHop | None, ranked: int, model: RiskModel, findings: int) -> str:
+def _note(
+    exit_hop: ExitHop | None,
+    ranked: int,
+    model: RiskModel,
+    findings: int,
+    *,
+    widened: int = 0,
+    window_only: bool = False,
+    chain: str = "ethereum",
+) -> str:
     parts: list[str] = []
     if exit_hop is None:
         parts.append(
@@ -203,6 +260,17 @@ def _note(exit_hop: ExitHop | None, ranked: int, model: RiskModel, findings: int
         parts.append(
             f"{ranked} wallet(s) ranked downstream of the exit hop. Scores use only the transfer "
             "behaviour of each wallet, and every entry lists the features that drove it."
+        )
+    if window_only:
+        parts.append(
+            f"Scores use each wallet's activity inside this case's block window: the wider fetched "
+            f"history is available on Ethereum only, so a {chain} case is scored on the window the "
+            "trace already holds."
+        )
+    elif widened:
+        parts.append(
+            f"{widened} of the ranked wallet(s) were scored on their wider fetched history rather "
+            "than on this case's block window."
         )
     if findings:
         parts.append(f"{findings} rule finding(s) on this case are reported separately from the score.")
