@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 from uuid import uuid4
@@ -88,7 +89,8 @@ def create_app() -> FastAPI:
         app = FastAPI(title="Cupel", version="0.1.0")
     app.state.settings = settings
     app.state.analyzer = FlowAnalyzer(settings)
-    _start_history_probe(settings.ethereum_rpc_url)
+    if os.getenv("ALCHEMY_HISTORY_PROBE", "false").lower() in {"1", "true", "yes", "on"}:
+        _start_history_probe(settings.ethereum_rpc_url)
     app.state.analytics = AnalyticsStore(
         database_url=settings.database_url,
         sqlite_path=settings.analytics_db_path,
