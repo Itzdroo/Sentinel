@@ -328,6 +328,10 @@ class MlRiskAssessment(BaseModel):
     # Three or four sentences a non-specialist can read, composed from the facts above
     # rather than written: every clause restates a number already in this assessment.
     plain_summary: str | None = None
+    # Set when the case is not on the chain the model was fitted on. The score still
+    # ranks wallets against each other, but it is not a calibrated probability there,
+    # and the response says so rather than leaving the reader to infer it.
+    chain_caveat: str | None = None
     # Discovered wallets are about flow, not risk, so they are not sorted as if they
     # were candidates for the same list: the traced ranking stays risk-ordered and
     # this one is ordered by share of the traced flow.
