@@ -32,6 +32,45 @@ class CallsPerSecondLimiter:
             self._timestamps.append(time.monotonic())
 
 
+class CreditsPerSecondLimiter:
+    """Caps credits spent in any rolling second.
+
+    TronGrid bills per endpoint and rate-limits on credits, not on requests, so
+    a call counter cannot keep a trace inside the ceiling: five 200-credit
+    transfer lookups inside one second is 1,000 credits, well past the 300 a
+    second that requests without a key get. Callers pass each request's cost and
+    this waits until the rolling window has room for it.
+    """
+
+    def __init__(
+        self,
+        credits_per_second: int,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self.credits_per_second = max(1, credits_per_second)
+        self._clock = clock
+        self._sleep = sleep
+        self._spent: deque[tuple[float, int]] = deque()
+        self._lock = Lock()
+
+    def wait(self, credits: int) -> None:
+        cost = max(1, min(int(credits), self.credits_per_second))
+        with self._lock:
+            while True:
+                now = self._clock()
+                while self._spent and now - self._spent[0][0] >= 1.0:
+                    self._spent.popleft()
+                used = sum(entry for _, entry in self._spent)
+                if used + cost <= self.credits_per_second:
+                    self._spent.append((now, cost))
+                    return
+                if not self._spent:
+                    return
+                wait_for = 1.0 - (now - self._spent[0][0])
+                self._sleep(max(wait_for, 0.001))
+
+
 def is_retryable_message(message: str) -> bool:
     text = message.lower()
     retryable_tokens = (

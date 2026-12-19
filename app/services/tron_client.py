@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import logging
 import math
+import random
 import time
 import zlib
 from collections.abc import Iterable
@@ -45,7 +46,7 @@ from app.core.addressing import TRON_CODEC, hex20_to_tron_address, tron_address_
 from app.core.config import Settings
 from app.core.exceptions import RpcConnectionError, RpcQueryError
 from app.models.schemas import TokenMetadata
-from app.services.backoff import CallsPerSecondLimiter, is_retryable_message
+from app.services.backoff import CallsPerSecondLimiter, CreditsPerSecondLimiter, is_retryable_message
 from app.services.web3_client import TRANSFER_TOPIC, normalize_hex
 
 
@@ -53,6 +54,14 @@ logger = logging.getLogger(__name__)
 
 SLOT_MS = 3_000
 TRC20_TRANSFER_TYPE = "Transfer"
+
+# TronGrid bills every call in credits and rate-limits on credits per second, so
+# the budget has to be spent in credits. Costs are from TronGrid's published
+# credit table: a TRC-20 transfer lookup is 200, and anything unlisted is 80.
+TRC20_LOOKUP_CREDITS = 200
+DEFAULT_CALL_CREDITS = 80
+RATE_LIMIT_ATTEMPTS = 5
+MAX_RETRY_DELAY_SECONDS = 30.0
 
 
 @dataclass(frozen=True)
@@ -104,6 +113,7 @@ class TronClient:
         self.api_key = api_key if api_key is not None else settings.tron_api_key
         self._session = session or requests.Session()
         self._limiter = CallsPerSecondLimiter(settings.tron_calls_per_second)
+        self._credits = CreditsPerSecondLimiter(settings.tron_credits_per_second)
         self._timestamp_cache: dict[int, int] = {}
         self._block_ms_cache: dict[int, int] = {}
         self._token_cache: dict[str, TokenMetadata] = {}
@@ -259,7 +269,11 @@ class TronClient:
             return cached
         try:
             timestamp = int(self._block_by_number(block_number).get("timestamp", 0))
-        except RpcQueryError:
+        except RpcQueryError as exc:
+            # A throttle is not a reason to fall back to a grid we know drifts;
+            # it has to reach the caller so the trace fails loudly.
+            if _is_rate_limited(exc):
+                raise
             timestamp = 0
         if timestamp > 0:
             self._block_ms_cache[block_number] = timestamp
@@ -665,34 +679,51 @@ class TronClient:
         url = path if path.startswith("http") else f"{self.api_url}{path}"
         attempts = 3
         last_error: RpcQueryError | None = None
-        for attempt in range(attempts):
+        attempt = 0
+        while attempt < attempts:
+            # Spend the credit budget, not just a call slot: TronGrid throttles on
+            # credits per second, and a 200-credit transfer lookup costs more than
+            # two of the 80-credit block reads it counts the same as.
             self._limiter.wait()
+            self._credits.wait(self._credit_cost(path))
             try:
                 return self._send(method, url, params, body)
             except RpcQueryError as exc:
                 last_error = exc
-                if not is_retryable_message(exc.message) or attempt == attempts - 1:
+                attempt += 1
+                if not is_retryable_message(exc.message) or attempt >= attempts:
                     raise
-                # TronGrid suspends the query server for a few seconds when the
-                # unauthenticated credit budget is exceeded, so wait that out
-                # rather than walking an exponential ladder into it.
-                if "rate limit" in exc.message.lower():
-                    time.sleep(_suspension_seconds(exc.details) )
+                if _is_rate_limited(exc):
+                    # A throttled trace is worth waiting out: give it more
+                    # attempts than a transport blip, and never retry into the
+                    # same second, which is what a zero-length wait did.
+                    attempts = max(attempts, RATE_LIMIT_ATTEMPTS)
+                    delay = _rate_limit_delay(exc, attempt)
                 else:
-                    time.sleep(1.0 * (attempt + 1))
+                    delay = 1.0 * attempt
+                time.sleep(delay)
             except Exception as exc:
                 last_error = RpcQueryError(
                     "TRON API call failed",
                     details={"path": path, "error": str(exc)},
                 )
-                if attempt == attempts - 1:
+                attempt += 1
+                if attempt >= attempts:
                     logger.error(
                         "tron_call_failed",
                         extra={"event_name": "rpc_failure", "action": path, "error_type": type(exc).__name__},
                     )
                     raise last_error from exc
-                time.sleep(1.0 * (attempt + 1))
+                time.sleep(1.0 * attempt)
         raise last_error or RpcQueryError("TRON API call failed", details={"path": path})
+
+    @staticmethod
+    def _credit_cost(path: str) -> int:
+        """Credits TronGrid charges for a call, from its published cost table."""
+
+        if "/transactions/trc20" in path:
+            return TRC20_LOOKUP_CREDITS
+        return DEFAULT_CALL_CREDITS
 
     def _send(
         self,
@@ -713,19 +744,84 @@ class TronClient:
             timeout=self.settings.rpc_timeout_seconds,
         )
         if response.status_code == 429:
-            raise RpcQueryError("TRON API rate limit exceeded", details={"status": 429})
+            raise RpcQueryError(
+                "TRON API rate limit exceeded",
+                details={"status": 429, "retry_after": _retry_after(response)},
+            )
         if response.status_code >= 400:
             raise RpcQueryError(
                 "TRON API returned an error",
                 details={"status": response.status_code, "url": url},
             )
         payload = response.json()
-        if isinstance(payload, dict) and payload.get("Error"):
-            error = str(payload["Error"])
-            if "rate" in error.lower() or "credit" in error.lower() or "suspend" in error.lower():
-                raise RpcQueryError("TRON API rate limit exceeded", details={"error": error[:200]})
-            raise RpcQueryError("TRON API returned an error", details={"error": error[:200]})
+        if isinstance(payload, dict):
+            # TronGrid can also answer 200 with the throttle in the body, either
+            # as {"Error": ...} or {"success": false, "error": ..., "statusCode":
+            # 429}. Reading that as data turns a throttled trace into an empty
+            # one with no warning, which is worse than failing.
+            error = str(payload.get("Error") or payload.get("error") or "")
+            status_code = payload.get("statusCode")
+            if payload.get("success") is False or error:
+                if _is_rate_limit_text(error) or status_code == 429:
+                    raise RpcQueryError(
+                        "TRON API rate limit exceeded",
+                        details={"error": error[:200], "status": status_code},
+                    )
+                raise RpcQueryError(
+                    "TRON API returned an error",
+                    details={"error": error[:200] or "unsuccessful response"},
+                )
         return payload
+
+
+
+def _is_rate_limit_text(text: str) -> bool:
+    lowered = text.lower()
+    return any(token in lowered for token in ("rate", "credit", "suspend", "frequency", "too many"))
+
+
+def _retry_after(response: Any) -> float | None:
+    """Seconds from a Retry-After header, when the response carries one."""
+
+    headers = getattr(response, "headers", None)
+    if not headers:
+        return None
+    try:
+        value = headers.get("Retry-After") or headers.get("retry-after")
+    except AttributeError:
+        return None
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _is_rate_limited(exc: RpcQueryError) -> bool:
+    if "rate limit" in exc.message.lower():
+        return True
+    details = exc.details or {}
+    return details.get("status") == 429 or details.get("statusCode") == 429
+
+
+def _rate_limit_delay(exc: RpcQueryError, attempt: int) -> float:
+    """How long to wait before retrying a throttled call.
+
+    TronGrid asks for Retry-After to be honoured and otherwise for exponential
+    backoff with jitter; its own "suspended for N seconds" message is used when
+    present. The old code waited zero seconds when neither was there, so three
+    retries landed inside the same throttled second and the trace failed.
+    """
+
+    details = exc.details or {}
+    retry_after = details.get("retry_after")
+    if isinstance(retry_after, (int, float)) and retry_after > 0:
+        return min(MAX_RETRY_DELAY_SECONDS, float(retry_after))
+    suspended = _suspension_seconds(details)
+    if suspended:
+        return min(MAX_RETRY_DELAY_SECONDS, suspended)
+    return min(MAX_RETRY_DELAY_SECONDS, 1.0 * (2 ** (attempt - 1))) + random.uniform(0.0, 0.5)
 
 
 def _suspension_seconds(details: dict[str, Any] | None) -> float:
