@@ -1827,8 +1827,8 @@ function buildReportHtml(payload) {
     <h2>Protocol roles</h2>
     ${roles.length ? `<ul>${roles.join("")}</ul>` : `<p class="muted">No protocol roles identified.</p>`}
 
-    <h2>Anomalies</h2>
-    ${findings.length ? `<ul>${findings.join("")}</ul>` : `<p class="muted">No anomaly findings.</p>`}
+    <h2>Findings</h2>
+    ${findings.length ? `<ul>${findings.join("")}</ul>` : `<p class="muted">No findings.</p>`}
 
     <h2>Warnings</h2>
     ${list(metadata.warnings, "No warnings.")}
