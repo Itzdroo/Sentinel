@@ -31,8 +31,22 @@ class Settings(BaseModel):
     tron_api_key: str | None = None
     tron_max_block_range: int = Field(default=50_000, ge=1, le=1_000_000)
     tron_page_limit: int = Field(default=200, ge=1, le=200)
-    tron_max_rows_per_address: int = Field(default=400, ge=1, le=10_000)
+    # Rows kept per address after a full fetch. When a wallet has more transfers
+    # than this in the window the smallest ones are dropped and the drop is
+    # reported; the largest transfers are never the ones cut. The default is
+    # main's shipped cap; the bound is the branch's wider one.
+    tron_max_rows_per_address: int = Field(default=400, ge=1, le=50_000)
+    # Pages read per address before giving up (200 rows a page), so one busy
+    # wallet cannot stall a trace, and a page-budget stop is reported as such.
+    tron_max_pages_per_address: int = Field(default=25, ge=1, le=500)
     tron_max_trace_addresses: int = Field(default=30, ge=1, le=10_000)
+    # Optional: restrict transfer fetches to one TRC-20 contract. TronGrid filters
+    # server-side, which on a busy wallet is the difference between a handful of
+    # USDT transfers and a thousand rows of airdropped spam tokens. Off by
+    # default so a trace still sees every token unless the operator asks.
+    tron_contract_filter: str | None = None
+    # How many wallets may get a balance-at-window-start lookup in one trace.
+    tron_balance_lookup_limit: int = Field(default=40, ge=0, le=500)
     tron_calls_per_second: int = Field(default=5, ge=1, le=50)
     database_url: str | None = None
     admin_key: str | None = None
@@ -62,7 +76,10 @@ class Settings(BaseModel):
             tron_max_block_range=int(os.getenv("TRON_MAX_BLOCK_RANGE", "50000")),
             tron_page_limit=int(os.getenv("TRON_PAGE_LIMIT", "200")),
             tron_max_rows_per_address=int(os.getenv("TRON_MAX_ROWS_PER_ADDRESS", "400")),
+            tron_max_pages_per_address=int(os.getenv("TRON_MAX_PAGES_PER_ADDRESS", "25")),
             tron_max_trace_addresses=int(os.getenv("TRON_MAX_TRACE_ADDRESSES", "30")),
+            tron_contract_filter=os.getenv("TRON_CONTRACT_FILTER") or None,
+            tron_balance_lookup_limit=int(os.getenv("TRON_BALANCE_LOOKUP_LIMIT", "40")),
             tron_calls_per_second=int(os.getenv("TRON_CALLS_PER_SECOND", "5")),
             database_url=os.getenv("DATABASE_URL") or None,
             admin_key=os.getenv("ADMIN_KEY") or None,

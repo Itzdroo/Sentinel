@@ -46,7 +46,7 @@ class AnalyzeRequest(BaseModel):
     target: str = Field(min_length=34, max_length=66)
     from_block: int = Field(ge=0)
     to_block: int | Literal["latest"] = "latest"
-    max_depth: int = Field(default=1, ge=0, le=4)
+    max_depth: int = Field(default=2, ge=0, le=4)
     narrow_block_window: int = Field(default=2, ge=0, le=100)
     analysis_profile: AnalysisProfile = "incident_response"
     chain: str = "ethereum"
@@ -271,6 +271,7 @@ class AnalysisMetadata(BaseModel):
     feature_count: int = Field(default=0, ge=0)
     report_version: str = "1.1.0"
     warnings: list[str] = Field(default_factory=list)
+    coverage: TraceCoverage | None = None
 
 
 class ExitHop(BaseModel):
@@ -329,6 +330,159 @@ class MlRiskAssessment(BaseModel):
     note: str
 
 
+class TransferCoverage(BaseModel):
+    """One address whose transfer list was cut short, and by how much.
+
+    The cut is by value, not by time: the transfers that survive are the
+    largest ones, so a big exit is never dropped in favour of a thousand dust
+    rows. The counts here say exactly what was left out so a downstream reader
+    can tell a complete wallet from a partial one.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    address: str
+    reason: Literal["value_cap", "page_budget"]
+    total_rows: int = Field(ge=0)
+    kept_rows: int = Field(ge=0)
+    dropped_rows: int = Field(ge=0)
+    dropped_value: float | None = Field(default=None, ge=0)
+    largest_dropped_value: float | None = Field(default=None, ge=0)
+    token_symbol: str | None = None
+
+
+class TraceCoverage(BaseModel):
+    """How much of a case the fetch actually reached.
+
+    ``inflow_from_unqueried_wallets`` is the part of the root's inflow that
+    comes from wallets whose own transfers were never fetched, so its
+    provenance cannot be checked. It is the number that says whether a claim
+    like "this wallet's money came from the root" can be made at all.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    requested_depth: int = Field(default=0, ge=0)
+    depth_reached: int = Field(default=0, ge=0)
+    wallets_discovered: int = Field(default=0, ge=0)
+    wallets_queried: int = Field(default=0, ge=0)
+    wallets_not_queried: int = Field(default=0, ge=0)
+    inflow_from_unqueried_wallets: float = Field(default=0.0, ge=0)
+    inflow_from_unqueried_share: float = Field(default=0.0, ge=0.0, le=1.0)
+    truncated: list[TransferCoverage] = Field(default_factory=list)
+
+
+class WalletConservation(BaseModel):
+    """Inflow, outflow and the balance the wallet started the window with."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    address: str
+    token_symbol: str | None = None
+    inflow: float = Field(default=0.0, ge=0)
+    outflow: float = Field(default=0.0, ge=0)
+    opening_balance: float | None = None
+    closing_balance: float | None = None
+    retained: float | None = None
+    # outflow / (opening balance + inflow): 1.0 is a pure pass-through and
+    # anything above 1.0 is value the fetch cannot account for.
+    outflow_ratio: float | None = None
+    balance_method: Literal["live", "derived_from_live", "not_available"] = "not_available"
+    complete: bool = True
+    note: str | None = None
+
+
+class ConservationReport(BaseModel):
+    """Per-wallet conservation, as a sanity check on a trace.
+
+    Conservation is not a finding. It says whether the transfers the trace saw
+    can explain the value that moved, and it is reported as coverage so a
+    reader can tell "this wallet passed value through" from "this wallet looks
+    like it created value because the fetch started after its balance did".
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    token_symbol: str | None = None
+    window_start_block: int = Field(default=0, ge=0)
+    window_end_block: int = Field(default=0, ge=0)
+    window_ends_at_head: bool = True
+    wallets: list[WalletConservation] = Field(default_factory=list)
+    conserving_wallets: int = Field(default=0, ge=0)
+    wallets_needing_opening_balance: int = Field(default=0, ge=0)
+    unexplained_wallets: list[str] = Field(default_factory=list)
+    balance_lookups: int = Field(default=0, ge=0)
+    balance_lookup_limit: int = Field(default=0, ge=0)
+
+
+class TrailHop(BaseModel):
+    """One forward step of the trail, with the timing that justifies it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    depth: int = Field(ge=1)
+    from_address: str
+    to_address: str
+    amount: float = Field(ge=0)
+    #: The part of ``amount`` that arrived from the trail rather than from the
+    #: wallet's own business. A hub that moves a million cannot be credited with
+    #: a million just because the trail passed through it.
+    attributed_amount: float = Field(default=0.0, ge=0)
+    token_symbol: str
+    tx_hash: str
+    block_number: int = Field(ge=0)
+    timestamp: int | None = None
+    # Seconds between the inflow that funded this wallet and this payout.
+    lag_seconds: int | None = None
+    method: Literal["direct", "time_adjacent_peel", "time_fifo"] = "direct"
+    recipient_transfer_count: int = Field(default=0, ge=0)
+    recipient_fresh: bool = False
+
+
+class DustLink(BaseModel):
+    """A dust transfer that tags an address seconds from a large payout."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    from_address: str
+    tagged_address: str
+    dust_amount: float = Field(ge=0)
+    anchor_amount: float = Field(ge=0)
+    anchor_tx_hash: str
+    lag_seconds: int = Field(ge=0)
+
+
+class TrailReport(BaseModel):
+    """The forward trail from the root, linked by time and adjacency.
+
+    Amount is a filter here, not a key: an inflow and an outflow are joined
+    because one follows the other in time through the same wallet, not because
+    their amounts match. That is the only linking rule that survived the real
+    case, where every outflow at the main hub had a median of 48 equally valid
+    amount matches.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    root: str
+    max_hops: int = Field(default=0, ge=0)
+    hops: list[TrailHop] = Field(default_factory=list)
+    dust_links: list[DustLink] = Field(default_factory=list)
+    wallets_on_trail: int = Field(default=0, ge=0)
+    value_on_trail: float = Field(default=0.0, ge=0)
+    #: Value that left the root in the window, before any attribution.
+    root_outflow: float = Field(default=0.0, ge=0)
+    #: Value placed on a specific transfer at the deepest hop reached.
+    attributed_value: float = Field(default=0.0, ge=0)
+    attributed_depth: int = Field(default=0, ge=0)
+    attributed_share_of_root: float = Field(default=0.0, ge=0.0, le=1.0)
+    case_value: float = Field(default=0.0, ge=0)
+    value_share: float = Field(default=0.0, ge=0.0, le=1.0)
+    dust_threshold: float = Field(default=0.0, ge=0)
+    unattributed_outflows: int = Field(default=0, ge=0)
+    notes: list[str] = Field(default_factory=list)
+
+
 class SankeyPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -339,6 +493,9 @@ class SankeyPayload(BaseModel):
     report: UseCaseReport
     metadata: AnalysisMetadata
     ml_risk: MlRiskAssessment | None = None
+    coverage: TraceCoverage | None = None
+    conservation: ConservationReport | None = None
+    trail: TrailReport | None = None
 
 
 class CaseCreateRequest(BaseModel):

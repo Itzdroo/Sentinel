@@ -34,6 +34,7 @@ import math
 import time
 import zlib
 from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Any
 
 import requests
@@ -50,6 +51,38 @@ logger = logging.getLogger(__name__)
 
 SLOT_MS = 3_000
 TRC20_TRANSFER_TYPE = "Transfer"
+
+
+@dataclass(frozen=True)
+class Truncation:
+    """A transfer list that was cut short, and what the cut left out.
+
+    ``reason`` says which limit bit. ``value_cap`` means the wallet had more
+    transfers than the per-address cap and the smallest were dropped, so the
+    totals are short by ``dropped_value``. ``page_budget`` means the page budget
+    ran out with more pages still on the server, so ``dropped_rows`` is unknown
+    and only the fact of the cut is recorded.
+    """
+
+    address: str
+    reason: str
+    total_rows: int
+    kept_rows: int
+    dropped_rows: int
+    dropped_value: float | None
+    largest_dropped_value: float | None
+    token_symbol: str | None
+
+
+@dataclass(frozen=True)
+class BalancePoint:
+    """A token balance for one address at one block."""
+
+    block_number: int
+    balance: float
+    method: str
+    complete: bool
+    note: str
 
 
 class TronClient:
@@ -74,6 +107,7 @@ class TronClient:
         self._slot_offset: int | None = None
         self._grid_checked = False
         self.warnings: list[str] = []
+        self.truncations: list[Truncation] = []
 
     # -- capability surface shared with EthereumClient -------------------
 
@@ -266,18 +300,106 @@ class TronClient:
         collected, self.warnings = self.warnings, []
         return collected
 
+    def take_truncations(self) -> list[Truncation]:
+        """Structured truncation records, handed to the caller once."""
+
+        collected, self.truncations = self.truncations, []
+        return collected
+
+    # -- balances ---------------------------------------------------------
+
+    def head_block_number(self) -> int:
+        return int(self._head_block()["number"])
+
+    def token_balance(self, address: str, contract_address: str) -> float | None:
+        """Live TRC-20 balance, from a ``balanceOf`` constant call."""
+
+        holder = self.normalize_address(address)
+        contract = self._contract_display(contract_address)
+        metadata = self.get_token_metadata(contract)
+        raw = self._read_uint(contract, "balanceOf(address)", parameter=self._address_argument(holder))
+        if raw is None:
+            return None
+        return raw / (10**metadata.decimals)
+
+    def balance_at_block(self, address: str, contract_address: str, block_number: int) -> BalancePoint | None:
+        """Token balance for ``address`` at ``block_number``.
+
+        TRON's public HTTP API has no historical state read, so a balance in the
+        past cannot be asked for directly. It is derived instead: the live
+        balance, adjusted by every transfer in ``(block_number, head]``. That is
+        exact when the transfer list for the range is complete, and it is
+        flagged as incomplete when the list was truncated.
+
+        This is the number that makes conservation computable. Without it a
+        wallet whose balance predates the window looks like it created money,
+        because its outflow has no matching visible inflow.
+        """
+
+        holder = self.normalize_address(address)
+        contract = self._contract_display(contract_address)
+        live = self.token_balance(holder, contract)
+        if live is None:
+            return None
+        head = self.head_block_number()
+        if block_number >= head:
+            return BalancePoint(
+                block_number=head,
+                balance=live,
+                method="live",
+                complete=True,
+                note="Read live at the head block.",
+            )
+        net, complete = self._net_flow(holder, contract, block_number, head)
+        note = (
+            "Live balance less every transfer since that block; TRON's public API has no historical state read."
+            if complete
+            else "Live balance less the transfers since that block, but that list was truncated, so the balance is approximate."
+        )
+        return BalancePoint(
+            block_number=block_number,
+            balance=live - net,
+            method="derived_from_live",
+            complete=complete,
+            note=note,
+        )
+
+    def _net_flow(self, address: str, contract: str, from_block: int, to_block: int) -> tuple[float, bool]:
+        """Net token flow into ``address`` over a block range, in token units."""
+
+        before = len(self.truncations)
+        rows = self._fetch_trc20(address, self.timestamp_for_block(from_block), self.timestamp_for_block(to_block))
+        complete = len(self.truncations) == before
+        metadata = self.get_token_metadata(contract)
+        net = 0
+        for row in rows:
+            token = row.get("token_info") or {}
+            if str(token.get("address", "")).lower() != contract.lower():
+                continue
+            try:
+                value = int(row.get("value") or 0)
+            except (TypeError, ValueError):
+                continue
+            if str(row.get("to", "")) == address:
+                net += value
+            elif str(row.get("from", "")) == address:
+                net -= value
+        return net / (10**metadata.decimals), complete
+
     def _fetch_trc20(self, address: str, min_timestamp: int, max_timestamp: int) -> list[dict[str, Any]]:
         """One address's TRC-20 transfers in a time window.
 
-        Bounded on purpose: one busy address in a wide TRON window can have tens
-        of thousands of transfers, and the demo has to stay usable on a small
-        instance. When the cap bites, the trace says so instead of pretending it
-        saw everything.
+        Every page is read first, and only then is the list cut down to the
+        per-address cap, largest transfers first. The earlier version stopped
+        paging at the cap in time order, which on a busy hub returned the first
+        few minutes of a day-long window and silently dropped the biggest exit
+        in the case. A cut is now recorded as a ``Truncation`` and surfaced as a
+        warning, so a partial list is never mistaken for a complete one.
         """
 
         limit = min(int(self.settings.tron_page_limit), 200)
-        cap = min(int(self.settings.tron_max_rows_per_address), int(self.settings.max_total_logs))
-        max_pages = max(1, math.ceil(cap / limit))
+        cap = max(1, min(int(self.settings.tron_max_rows_per_address), int(self.settings.max_total_logs)))
+        page_budget = max(1, int(self.settings.tron_max_pages_per_address))
         params: dict[str, Any] = {
             "limit": limit,
             "only_confirmed": "true",
@@ -285,28 +407,75 @@ class TronClient:
             "max_timestamp": max_timestamp,
             "order_by": "block_timestamp,asc",
         }
+        if self.settings.tron_contract_filter:
+            params["contract_address"] = self.settings.tron_contract_filter
         rows: list[dict[str, Any]] = []
         url: str | None = f"{self.api_url}/v1/accounts/{address}/transactions/trc20"
-        truncated = False
-        for _ in range(max_pages):
-            if url is None:
-                break
+        pages_read = 0
+        while url is not None and pages_read < page_budget:
             payload = self._request("get", url, params=params)
-            page = [row for row in payload.get("data") or [] if row.get("type") == TRC20_TRANSFER_TYPE]
-            rows.extend(page)
+            pages_read += 1
+            rows.extend(row for row in payload.get("data") or [] if row.get("type") == TRC20_TRANSFER_TYPE)
             url = ((payload.get("meta") or {}).get("links") or {}).get("next")
             params = {}
-            if url is None:
-                break
-            if len(rows) >= cap:
-                truncated = True
-                break
-        if truncated or len(rows) > cap:
+        if url is not None:
+            self._record_truncation(address, rows, len(rows), "page_budget")
+        if len(rows) > cap:
+            kept = _largest_by_value(rows, cap)
+            self._record_truncation(address, rows, len(kept), "value_cap", kept)
+            rows = kept
+        return sorted(rows, key=lambda row: (int(row.get("block_timestamp", 0)), str(row.get("transaction_id", ""))))
+
+    def _record_truncation(
+        self,
+        address: str,
+        rows: list[dict[str, Any]],
+        kept_rows: int,
+        reason: str,
+        kept: list[dict[str, Any]] | None = None,
+    ) -> None:
+        decimals, symbol = self._row_decimals(rows)
+        scale = 10**decimals
+        if kept is None:
+            record = Truncation(address, reason, len(rows), kept_rows, 0, None, None, symbol)
+            self.truncations.append(record)
             self.warnings.append(
-                f"{address}: TRC-20 transfer list truncated at {cap} transfers for this block window. "
-                "Narrow the From/To blocks to trace the rest."
+                f"{address}: stopped reading TRC-20 transfers after {int(self.settings.tron_max_pages_per_address)} "
+                "pages and the server had more, so this wallet's transfer list is incomplete. "
+                "Narrow the From/To blocks to read the rest."
             )
-        return rows[:cap]
+            return
+        kept_keys = {_row_key(row) for row in kept}
+        dropped = [row for row in rows if _row_key(row) not in kept_keys]
+        dropped_value = sum(_row_value(row) for row in dropped) / scale
+        largest = max(dropped, key=_row_value, default=None)
+        largest_value = _row_value(largest) / scale if largest is not None else None
+        self.truncations.append(
+            Truncation(
+                address=address,
+                reason=reason,
+                total_rows=len(rows),
+                kept_rows=kept_rows,
+                dropped_rows=len(dropped),
+                dropped_value=dropped_value,
+                largest_dropped_value=largest_value,
+                token_symbol=symbol,
+            )
+        )
+        self.warnings.append(
+            f"{address}: {len(rows)} TRC-20 transfers in the window, kept the largest {kept_rows} and dropped "
+            f"{len(dropped)} ({dropped_value:,.2f} {symbol or 'tokens'}, largest dropped "
+            f"{(largest_value or 0):,.2f}). Totals for this wallet are partial."
+        )
+
+    @staticmethod
+    def _row_decimals(rows: list[dict[str, Any]]) -> tuple[int, str | None]:
+        for row in rows:
+            token = row.get("token_info") or {}
+            decimals = token.get("decimals")
+            if isinstance(decimals, int) and 0 <= decimals <= 255:
+                return decimals, str(token.get("symbol") or "") or None
+        return 6, None
 
     def _row_to_log(self, row: dict[str, Any], block_number: int) -> dict[str, Any] | None:
         token = row.get("token_info") or {}
@@ -378,8 +547,8 @@ class TronClient:
                 return text.decode("utf-8", errors="ignore").strip("\x00") or None
         return raw.rstrip(b"\x00").decode("utf-8", errors="ignore") or None
 
-    def _read_uint(self, contract: str, selector: str) -> int | None:
-        result = self._constant_call(contract, selector)
+    def _read_uint(self, contract: str, selector: str, parameter: str = "") -> int | None:
+        result = self._constant_call(contract, selector, parameter=parameter)
         if not result:
             return None
         try:
@@ -387,13 +556,18 @@ class TronClient:
         except ValueError:
             return None
 
-    def _constant_call(self, contract: str, selector: str) -> str | None:
+    def _address_argument(self, address: str) -> str:
+        """A TRON address as the 32-byte argument a constant call expects."""
+
+        return tron_address_to_hex20(self.normalize_address(address)).removeprefix("0x").rjust(64, "0")
+
+    def _constant_call(self, contract: str, selector: str, parameter: str = "") -> str | None:
         try:
             body = {
                 "owner_address": contract,
                 "contract_address": contract,
                 "function_selector": selector,
-                "parameter": "",
+                "parameter": parameter,
                 "visible": True,
             }
             payload = self._request("post", "/wallet/triggerconstantcontract", body=body)
@@ -500,6 +674,35 @@ def _suspension_seconds(details: dict[str, Any] | None) -> float:
         except (IndexError, ValueError):
             pass
     return 6.0
+
+
+def _row_value(row: dict[str, Any] | None) -> int:
+    if not row:
+        return 0
+    try:
+        return int(row.get("value") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _row_key(row: dict[str, Any]) -> tuple[str, str, str, int]:
+    return (
+        str(row.get("transaction_id", "")),
+        str(row.get("from", "")),
+        str(row.get("to", "")),
+        _row_value(row),
+    )
+
+
+def _largest_by_value(rows: list[dict[str, Any]], cap: int) -> list[dict[str, Any]]:
+    """The ``cap`` largest transfers, so a big exit is never the one dropped."""
+
+    ordered = sorted(
+        rows,
+        key=lambda row: (_row_value(row), int(row.get("block_timestamp", 0))),
+        reverse=True,
+    )
+    return ordered[:cap]
 
 
 def stable_log_index(tx_hash: str, sender: str, recipient: str, value: int) -> int:
