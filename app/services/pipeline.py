@@ -29,7 +29,7 @@ from app.services.ingestion import IngestionEngine
 from app.services.persistence import AnalysisCache, provider_fingerprint
 from app.services.reporting import UseCaseReportBuilder
 from app.services.serializer import D3PayloadSerializer
-from app.services.tron_client import TronClient
+from app.services.tron_client import TronClient, credits_spent, reset_credits_spent
 from app.services.web3_client import EthereumClient
 
 
@@ -102,6 +102,8 @@ class FlowAnalyzer:
                 return cached
 
         client.ensure_connected()
+        if get_chain_config(request.chain).family == "tron":
+            reset_credits_spent()
 
         ingestion_result = self.ingestion.fetch(request, client)
         decoded_events: list[DecodedTransferEvent] = []
@@ -237,6 +239,11 @@ class FlowAnalyzer:
             )
         if self.settings.cache_enabled and request.use_cache:
             self.cache.set(request, payload, provider_fingerprint=fingerprint)
+        if get_chain_config(request.chain).family == "tron":
+            logger.info(
+                "tron_credits_spent",
+                extra={"chain": request.chain, "credits": credits_spent()},
+            )
         return payload
 
     def _conservation(
