@@ -184,3 +184,41 @@ def test_a_trail_that_followed_no_token_says_so_rather_than_guessing() -> None:
     trail = build_trail(events, root=ROOT, token_symbol=None)
 
     assert trail.token_symbol is None
+
+
+def test_what_left_the_root_in_other_tokens_is_counted_from_the_events() -> None:
+    """A per-token walk has to report what it could not see, from the transfers.
+
+    The count comes from the decoded events of the whole case, not from the drawn
+    graph: the picture keeps only the wallets that matter to the reader, and a
+    count taken from it is a count of what was drawn. On the live case the block
+    said 12 NFT transfers while the traced wallet had sent 15.
+    """
+
+    events = [
+        event(ROOT, HOP, 150.0, second=0),
+        event(ROOT, OTHER, 1.0, second=3, symbol="BSIDE"),
+        event(ROOT, OTHER, 1.0, second=6, symbol="BSIDE"),
+        event(ROOT, FRESH, 1.0, second=9, symbol="BSIDE"),
+    ]
+
+    trail = build_trail(events, root=ROOT, token_symbol="USDT")
+
+    assert len(trail.other_outflows) == 1
+    row = trail.other_outflows[0]
+    assert row.token_symbol == "BSIDE"
+    assert row.transfer_count == 3
+    assert row.total_amount == pytest.approx(3.0)
+
+
+def test_the_followed_token_is_not_listed_as_something_the_walk_missed() -> None:
+    """The walk's own token belongs to the trail, not to the list of what it missed."""
+
+    events = [
+        event(ROOT, HOP, 150.0, second=0),
+        event(ROOT, OTHER, 40.0, second=3, symbol="BSIDE"),
+    ]
+
+    trail = build_trail(events, root=ROOT, token_symbol="USDT")
+
+    assert [row.token_symbol for row in trail.other_outflows] == ["BSIDE"]
