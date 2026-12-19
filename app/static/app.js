@@ -582,6 +582,7 @@ function renderReport(report) {
         <div class="candidate-info">
           <div class="candidate-addr">${formatAddress(cand.address)}</div>
           <div class="candidate-justification">${escapeHtml(cand.justification)}</div>
+          ${cand.partial ? `<div class="finding-partial">${escapeHtml(cand.partial_note || "Computed from partial transfer data.")}</div>` : ""}
         </div>
       `;
 
