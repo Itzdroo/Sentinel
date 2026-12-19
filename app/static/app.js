@@ -507,6 +507,33 @@ function formatDriverValue(driver) {
 }
 
 /**
+ * What the traced wallet sent in tokens the trail did not follow.
+ *
+ * The trail walks one token, so every other token, and every NFT, leaving the
+ * root is outside it. Read from the payload's own links, which already carry
+ * each transfer's token and asset standard, so this costs no extra work and
+ * cannot disagree with what the graph drew.
+ */
+function rootOutflowsNotFollowed(payload, followedSymbol) {
+  const root = String(payload.metadata?.target || "").toLowerCase();
+  if (!root) return [];
+  const nodes = payload.nodes || [];
+  const followed = String(followedSymbol || "").toLowerCase();
+  const byToken = new Map();
+  (payload.links || []).forEach((link) => {
+    const source = nodes[link.source];
+    if (!source || String(source.id).toLowerCase() !== root) return;
+    const token = String(link.token || "");
+    if (token.toLowerCase() === followed) return;
+    const key = token || "an unlabelled token";
+    const row = byToken.get(key) || { token: key, standard: String(link.asset_standard || ""), count: 0 };
+    row.count += 1;
+    byToken.set(key, row);
+  });
+  return [...byToken.values()].sort((a, b) => b.count - a.count);
+}
+
+/**
  * What this trace cannot prove, in the words an investigator would use.
  *
  * Coverage, conservation and forward attribution were computed on every case and
@@ -583,18 +610,48 @@ function provenanceLines(payload) {
     const hops = (trail.hops || []).length;
     const rootOutflow = Number(trail.root_outflow) || 0;
     const attributed = Number(trail.attributed_value) || 0;
+    // The trail walks one token at a time, so every sentence about it names the
+    // token it walked. A token whose symbol could not be read arrives as a TKN-
+    // placeholder, which is a debugging handle, so it is described instead.
+    const symbol = String(trail.token_symbol || "");
+    const named = Boolean(symbol) && !symbol.startsWith("TKN-");
+    const followed = named ? symbol : "the token carrying most of this case";
+    const transferNoun = named ? `${symbol} transfer` : "transfer of it";
+
     if (hops && rootOutflow > 0) {
       lines.push(
-        `${formatAmount(attributed)} of the ${formatAmount(rootOutflow)} that left the traced wallet is placed on a ` +
-          `specific transfer, ${trail.attributed_depth} hop(s) out. The rest stops at an earlier hop or is still sitting in a wallet.`,
+        `Following ${followed}, ${formatAmount(attributed)} of the ${formatAmount(rootOutflow)} that left the traced wallet is ` +
+          `placed on a specific transfer, ${trail.attributed_depth} hop(s) out. The rest stops at an earlier hop or is still sitting in a wallet.`,
       );
     } else if (!hops && !rootOutflow) {
       lines.push(
-        `No transfer out of the traced wallet was above the dust threshold of ${formatAmount(trail.dust_threshold)}, ` +
-          "so nothing was placed on a forward trail.",
+        `The trail follows one token at a time. It followed ${followed}, and no ${transferNoun} out of the traced wallet in this ` +
+          `window was above its dust threshold of ${formatAmount(trail.dust_threshold)}, so it placed nothing.`,
       );
     } else if (!hops) {
-      lines.push("No payout out of the traced wallet could be linked to the inflow that funded it.");
+      lines.push(
+        `Following ${followed}, no payout out of the traced wallet could be linked to the inflow that funded it.`,
+      );
+    }
+
+    // What the wallet moved in tokens the trail did not follow. Without this the
+    // line above reads as "the wallet sent nothing", which is what it claimed on
+    // a case whose only outflows were twelve NFTs: the walk cannot see them, and
+    // saying which value sits outside it is the more useful fact.
+    const others = rootOutflowsNotFollowed(payload, symbol);
+    if (others.length) {
+      const described = others
+        .slice(0, 3)
+        .map((row) => {
+          const nft =
+            row.standard === "ERC721" ? " (ERC-721, each counted as one rather than as an amount)" : "";
+          return `${row.count} ${row.token} transfer(s)${nft}`;
+        })
+        .join(", ");
+      lines.push(
+        `The traced wallet also moved ${described} out of it in this window, which the walk did not follow, so the line ` +
+          "above says nothing about where that value went.",
+      );
     }
     const dust = (trail.dust_links || []).length;
     if (dust) {
@@ -685,6 +742,7 @@ function renderReport(payload) {
         <div class="candidate-info">
           <div class="candidate-addr">${formatAddress(cand.address)}</div>
           <div class="candidate-justification">${escapeHtml(cand.justification)}</div>
+          ${cand.partial ? `<div class="finding-partial">${escapeHtml(cand.partial_note || "Computed from partial transfer data.")}</div>` : ""}
         </div>
       `;
 
