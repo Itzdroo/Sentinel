@@ -53,6 +53,9 @@ class StubClient:
     def ensure_connected(self) -> None:
         return None
 
+    def normalize_address(self, address: str) -> str:
+        return address.lower()
+
     def get_block_timestamp(self, block_number: int) -> int:
         return 1_700_000_000 + int(block_number)
 

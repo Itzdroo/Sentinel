@@ -14,6 +14,9 @@ from typing import Any
 
 from app.services.cases import CaseStore
 from app.services.complaint import ExchangeRegistry
+from app.services.conservation import build_conservation, dominant_token, wallet_flows, wallets_needing_opening_balance
+from app.services.attribution import DEFAULT_DUST_THRESHOLD, build_trail
+from app.services.coverage import build_coverage
 from app.services.watchlist import WatchlistStore
 from app.services.decoder import TransferDecoder
 from app.services.etherscan import EtherscanClient
@@ -128,6 +131,16 @@ class FlowAnalyzer:
                     warnings.append(f"decode skipped at log {raw_log.get('transactionHash')}:{raw_log.get('logIndex')}: {exc.message}")
 
         graph = self.graph_factory.build(decoded_events, max_depth=request.max_depth)
+        coverage = build_coverage(ingestion_result, decoded_events, root=request.target)
+        conservation = self._conservation(client, ingestion_result, decoded_events, request)
+        trail = build_trail(
+            decoded_events,
+            root=client.normalize_address(request.target) if request.target_type == "address" else request.target,
+            max_hops=max(1, min(request.max_depth, 4)),
+            dust_threshold=DEFAULT_DUST_THRESHOLD,
+            token_symbol=dominant_token(decoded_events),
+        )
+        warnings.extend(_coverage_warnings(coverage, conservation))
         feature_result = self.feature_store.analyze(
             graph,
             decoded_events,
@@ -172,8 +185,12 @@ class FlowAnalyzer:
             feature_schema_version=feature_result.schema_version,
             feature_count=len(feature_result.wallet_features),
             warnings=warnings,
+            coverage=coverage,
         )
         payload = self.serializer.serialize(graph, anomalies=anomalies, report=report, metadata=metadata)
+        payload.coverage = coverage
+        payload.conservation = conservation
+        payload.trail = trail
         payload.wallet_features = feature_result.wallet_features
         payload.ml_risk = self.ml_risk.assess(
             graph,
@@ -202,6 +219,49 @@ class FlowAnalyzer:
         if self.settings.cache_enabled and request.use_cache:
             self.cache.set(request, payload, provider_fingerprint=fingerprint)
         return payload
+
+    def _conservation(
+        self,
+        client: Any,
+        ingestion_result: Any,
+        decoded_events: list[DecodedTransferEvent],
+        request: AnalyzeRequest,
+    ) -> Any:
+        """Per-wallet conservation, with opening balances where they can be read.
+
+        Only wallets whose visible outflow runs past their visible inflow get a
+        balance lookup, so a wide trace does not turn into one API call per
+        wallet. Everything else conserves from its transfers alone.
+        """
+
+        flows = wallet_flows(decoded_events)
+        needing = wallets_needing_opening_balance(flows)
+        limit = int(getattr(self.settings, "tron_balance_lookup_limit", 0))
+        balances: dict[str, Any] = {}
+        family = get_chain_config(request.chain).family
+        contract = _dominant_contract(decoded_events)
+        if needing and family == "tron" and contract is not None and limit > 0:
+            for address in needing[:limit]:
+                try:
+                    point = client.balance_at_block(address, contract, ingestion_result.from_block)
+                except AnalyzerError as exc:
+                    logger.info("balance_lookup_failed", extra={"address": address, "error": exc.message})
+                    continue
+                except Exception as exc:  # a balance read must never break a trace
+                    logger.info("balance_lookup_failed", extra={"address": address, "error": str(exc)})
+                    continue
+                if point is not None:
+                    balances[address] = point
+        truncated = {getattr(item, "address", "") for item in ingestion_result.truncations}
+        return build_conservation(
+            decoded_events,
+            balances=balances,
+            window_start_block=ingestion_result.from_block,
+            window_end_block=ingestion_result.to_block,
+            window_ends_at_head=ingestion_result.to_block_is_head,
+            balance_lookup_limit=limit if family == "tron" else 0,
+            incomplete_wallets=truncated,
+        )
 
     def _safe_contract_abi(self, chain: str, contract_address: str, warnings: list[str]) -> list[dict] | None:
         if get_chain_config(chain).family != "evm":
@@ -240,3 +300,42 @@ class PipelineDateTime:
         if value.tzinfo is None:
             return value.replace(tzinfo=timezone.utc)
         return value.astimezone(timezone.utc)
+
+
+def _dominant_contract(events: list[DecodedTransferEvent]) -> str | None:
+    """The token contract carrying most of the value, for balance lookups."""
+
+    symbol = dominant_token(events)
+    if symbol is None:
+        return None
+    totals: dict[str, float] = {}
+    for event in events:
+        if event.token_symbol != symbol:
+            continue
+        totals[event.contract_address] = totals.get(event.contract_address, 0.0) + event.amount
+    if not totals:
+        return None
+    return max(totals.items(), key=lambda item: item[1])[0]
+
+
+def _coverage_warnings(coverage: Any, conservation: Any) -> list[str]:
+    warnings: list[str] = []
+    if coverage is not None and coverage.inflow_from_unqueried_share >= 0.05:
+        warnings.append(
+            f"{coverage.inflow_from_unqueried_share:.1%} of the root's inflow comes from "
+            f"{coverage.wallets_not_queried} wallet(s) that were never fetched, so that part of the case has no "
+            "provenance. Raise the trace depth or narrow the window to see it."
+        )
+    if conservation is None:
+        return warnings
+    if conservation.wallets_needing_opening_balance and not conservation.balance_lookups:
+        warnings.append(
+            f"{conservation.wallets_needing_opening_balance} wallet(s) show more outflow than visible inflow. "
+            "Opening balances are not available on this chain, so their conservation is unknown rather than broken."
+        )
+    if conservation.unexplained_wallets:
+        warnings.append(
+            f"{len(conservation.unexplained_wallets)} wallet(s) still move more value out than their opening balance "
+            "plus inflow explains after the balance lookup: " + ", ".join(conservation.unexplained_wallets[:5])
+        )
+    return warnings

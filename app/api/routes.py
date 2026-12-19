@@ -150,7 +150,7 @@ async def analyze_get(
     target: str = Query(..., min_length=34, max_length=66),
     from_block: int = Query(..., ge=0),
     to_block: str = Query("latest"),
-    max_depth: int = Query(1, ge=0, le=4),
+    max_depth: int = Query(2, ge=0, le=4),
     narrow_block_window: int = Query(2, ge=0, le=100),
     analysis_profile: AnalysisProfile = Query("incident_response"),
     chain: str = Query("ethereum"),
