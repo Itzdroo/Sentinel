@@ -58,11 +58,16 @@ class FeatureStore:
         counterparties: dict[tuple[str, str, str], set[str]] = defaultdict(set)
         block_in: dict[tuple[str, str, str, int], float] = defaultdict(float)
         block_out: dict[tuple[str, str, str, int], float] = defaultdict(float)
+        display_wallet: dict[str, str] = {}
+        display_contract: dict[str, str] = {}
 
         for event in events:
             sender = event.from_address.lower()
             recipient = event.to_address.lower()
             contract = event.contract_address.lower()
+            display_wallet.setdefault(sender, event.from_address)
+            display_wallet.setdefault(recipient, event.to_address)
+            display_contract.setdefault(contract, event.contract_address)
             token = event.token_symbol
             sender_key = (sender, contract, token)
             recipient_key = (recipient, contract, token)
@@ -96,8 +101,8 @@ class FeatureStore:
             vectors.append(
                 WalletFeatureVector(
                     schema_version=FEATURE_SCHEMA_VERSION,
-                    address=address,
-                    contract_address=contract,
+                    address=display_wallet.get(address, address),
+                    contract_address=display_contract.get(contract, contract),
                     token_symbol=token,
                     event_count=len(wallet_activity),
                     total_in=round(total_in, 12),

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from app.core.addressing import EVM_CODEC
 from app.models.schemas import WatchlistEntry
 from app.services.watchlist import WatchlistScanner, WatchlistStore, alert_from_log
 
@@ -8,6 +9,8 @@ from conftest import address
 
 class StubClient:
     """Minimal stand-in for EthereumClient: fixed latest block, canned logs."""
+
+    address_codec = EVM_CODEC
 
     def __init__(self, latest: int, logs: list[dict] | None = None) -> None:
         self.latest = latest
@@ -81,8 +84,8 @@ def test_alert_from_log_direction():
     watched = address("watch")
     entry = WatchlistEntry(watch_id="w1", chain="ethereum", address=watched, created_at=1)
     out = alert_from_log(entry, make_log(frm=watched, to=address("dest"), block=5))
-    assert out.direction == "outgoing" and out.counterparty == address("dest")
+    assert out.direction == "outgoing" and out.counterparty.lower() == address("dest")
     inc = alert_from_log(entry, make_log(frm=address("src"), to=watched, block=5))
-    assert inc.direction == "incoming" and inc.counterparty == address("src")
+    assert inc.direction == "incoming" and inc.counterparty.lower() == address("src")
     none = alert_from_log(entry, make_log(frm=address("aaa"), to=address("bbb"), block=5))
     assert none is None

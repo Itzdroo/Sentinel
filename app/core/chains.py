@@ -9,12 +9,22 @@ from app.core.exceptions import ChainUnavailableError
 @dataclass(frozen=True)
 class ChainConfig:
     key: str
-    chain_id: int
+    chain_id: int | None
     display_name: str
     rpc_env_var: str
     default_rpc_url: str | None
     explorer_api_url: str
     native_symbol: str
+    # "evm" chains share one trace client and one address format; "tron" has its
+    # own client, its own base58 address form and its own block cadence.
+    family: str = "evm"
+    address_hint: str = "0x..."
+    # Blocks in a sensible default "window" for the structural heuristics:
+    # 2 blocks is about 24s on Ethereum and about 6s on TRON.
+    default_block_window: int = 2
+    block_seconds: float = 12.0
+    # Tighter than the per-deployment cap where a provider charges per block.
+    block_range_cap: int | None = None
 
 
 CHAIN_REGISTRY: dict[str, ChainConfig] = {
@@ -63,6 +73,19 @@ CHAIN_REGISTRY: dict[str, ChainConfig] = {
         explorer_api_url="https://api.basescan.org/api",
         native_symbol="ETH",
     ),
+    "tron": ChainConfig(
+        key="tron",
+        chain_id=None,
+        display_name="TRON",
+        rpc_env_var="TRON_API_URL",
+        default_rpc_url="https://api.trongrid.io",
+        explorer_api_url="https://api.trongrid.io",
+        native_symbol="TRX",
+        family="tron",
+        address_hint="T...",
+        default_block_window=20,
+        block_seconds=3.0,
+    ),
 }
 
 
@@ -74,6 +97,10 @@ def get_chain_config(chain_key: str) -> ChainConfig:
             details={"chain": chain_key, "supported_chains": sorted(CHAIN_REGISTRY)},
         )
     return config
+
+
+def chain_family(chain_key: str) -> str:
+    return get_chain_config(chain_key).family
 
 
 def resolve_rpc_url(chain_key: str, environ: dict[str, str] | None = None) -> str:
@@ -104,6 +131,10 @@ def describe_chains() -> list[dict[str, object]]:
             "chain_id": config.chain_id,
             "display_name": config.display_name,
             "native_symbol": config.native_symbol,
+            "family": config.family,
+            "address_hint": config.address_hint,
+            "default_block_window": config.default_block_window,
+            "block_seconds": config.block_seconds,
             "configured": chain_is_configured(config.key),
         }
         for config in CHAIN_REGISTRY.values()

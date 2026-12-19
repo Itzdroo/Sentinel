@@ -52,6 +52,7 @@ class WalletProfile:
     """One wallet's feature vector plus the evidence behind it."""
 
     address: str
+    display_address: str
     features: dict[str, float]
     total_in: float
     total_out: float
@@ -82,11 +83,16 @@ def build_profiles(
     block_in: dict[tuple[str, int], float] = defaultdict(float)
     block_out: dict[tuple[str, int], float] = defaultdict(float)
     tokens: dict[str, set[str]] = defaultdict(set)
+    # Lowercased keys are how wallets are matched; base58 is case-sensitive, so
+    # the first spelling seen is what gets reported back to the investigator.
+    display: dict[str, str] = {}
 
     for event in events:
         sender = event.from_address.lower()
         recipient = event.to_address.lower()
         token = event.contract_address.lower()
+        display.setdefault(sender, event.from_address)
+        display.setdefault(recipient, event.to_address)
         total_out[sender] += event.amount
         total_in[recipient] += event.amount
         event_count[sender] += 1
@@ -141,6 +147,7 @@ def build_profiles(
         }
         profiles[address] = WalletProfile(
             address=address,
+            display_address=display.get(address, address),
             features=features,
             total_in=value_in,
             total_out=value_out,

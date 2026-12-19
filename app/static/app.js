@@ -39,6 +39,8 @@ const chainSelect = document.querySelector("#chain");
 const updatesForm = document.querySelector("#updates-form");
 const updatesStatus = document.querySelector("#updates-status");
 
+const chainMeta = new Map();
+
 async function loadChains() {
   try {
     const response = await fetch("/api/chains", { headers: { Accept: "application/json" } });
@@ -57,9 +59,33 @@ async function loadChains() {
       option.value = chain.key;
       option.textContent = chain.display_name;
       chainSelect.appendChild(option);
+      chainMeta.set(chain.key, chain);
     }
+    applyChainHints(chainSelect.value);
+    chainSelect.addEventListener("change", () => applyChainHints(chainSelect.value));
   } catch (error) {
     // Keep the default Ethereum option when the chain list cannot be loaded.
+  }
+}
+
+/**
+ * An address does not look the same on every chain, and neither does a block:
+ * two blocks is about 24s on Ethereum and about 6s on TRON. Both hints come
+ * from the chain registry so the form matches the chain that is selected.
+ */
+function applyChainHints(key) {
+  const chain = chainMeta.get(key);
+  if (!chain) {
+    return;
+  }
+  const targetInput = document.querySelector("#target");
+  if (targetInput) {
+    targetInput.placeholder = chain.address_hint || "0x...";
+    targetInput.minLength = chain.family === "tron" ? 34 : 42;
+  }
+  const windowInput = document.querySelector("#window");
+  if (windowInput && chain.default_block_window) {
+    windowInput.value = String(chain.default_block_window);
   }
 }
 

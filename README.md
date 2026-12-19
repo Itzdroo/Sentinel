@@ -4,13 +4,15 @@ Cupel traces stolen crypto and tells an investigator where it went.
 
 > The project was called Sentinel until 16 Dec 2026. The repository was renamed (GitHub redirects the old links) and the demo moved from `sentinel-avfp.onrender.com` to `cupel.onrender.com`.
 
-Give it an Ethereum address and a block range. It pulls every token and NFT transfer in that window, draws the money flow, runs rule checks, ranks the wallets downstream of the theft, and writes a report that a cyber-crime cell, a lawyer or a compliance team can hand to someone else.
+Give it an address and a block range. It pulls every token and NFT transfer in that window, draws the money flow, runs rule checks, ranks the wallets downstream of the theft, and writes a report that a cyber-crime cell, a lawyer or a compliance team can hand to someone else.
+
+Ethereum and TRON are both traced today. TRON is where Indian scam and laundering flow actually moves, as USDT on TRC-20, so it is traced with the same graph, the same exit hop and the same explainable ranking as Ethereum.
 
 Live demo: <https://cupel.onrender.com/> (free tier, it sleeps when idle, first load takes about a minute)
 
 ## What it does
 
-- **Trace.** Ingests historical ERC-20 and ERC-721 transfer logs from an EVM RPC provider, decodes them with ABI-aware fallback, and builds a wallet-to-wallet flow graph.
+- **Trace.** Ingests historical ERC-20 and ERC-721 transfer logs from an EVM RPC provider, or TRC-20 transfers from TRON's HTTP API, decodes them with ABI-aware fallback, and builds a wallet-to-wallet flow graph.
 - **Draw.** Renders the flow as an interactive Sankey or node-link graph, opening on the wallet you entered and its neighbours.
 - **Check.** Rule checks flag peeling chains, splitter and mixer behaviour, fan-out, liquidity drains, flash loans, burn addresses and exchange touchpoints.
 - **Rank.** A logistic model scores the wallets downstream of the exit hop, with the features that drove each score listed next to it.
@@ -53,12 +55,32 @@ None of the paid tiers exist yet. There are no users, no pilots and no invoices.
 
 Written plainly, because the demo is public and people will check:
 
-- **Ethereum works.** The other chains (Polygon, BNB Smart Chain, Arbitrum, Base) are wired through the same registry but have not been run against live RPC beyond a smoke test. Treat them as untested.
+- **Ethereum works.** The other EVM chains (Polygon, BNB Smart Chain, Arbitrum, Base) are wired through the same registry but have not been run against live RPC beyond a smoke test. Treat them as untested.
+- **TRON works, TRC-20 only.** USDT and other TRC-20 tokens are traced from a wallet address. TRC-721 (NFT) transfers are not read, and a token contract as the trace root returns nothing: on TRON the trace starts from a wallet. See [TRON](#tron).
 - **Block ranges are capped at 5 blocks by default** (`MAX_BLOCK_RANGE`). Wider ranges need a paid RPC plan; the cap is there so a demo request cannot burn a month of quota. Raise it deliberately.
 - **The demo is demo-grade.** Render free tier sleeps after idle, saved cases and watchlists are locked on the public instance, and anything stored may be wiped.
 - **The risk model is provisional** and the app says so wherever a score appears. See the next section.
 - **No case has ever been used for training.** There are no solved cases yet.
 - **The rule findings are the evidence.** The model only tells an investigator which wallet to read first.
+
+## TRON
+
+TRON is a first-class chain here, not a bolt-on. A trace takes a TRON wallet, a block range and returns the same graph, rule findings, exit hop and ranked wallets as an Ethereum case.
+
+- **What is traced.** TRC-20 token transfers involving the address, in both directions, decoded with the same decoder as the EVM path. USDT is the case that matters: almost all Indian scam flow settles as USDT on TRON.
+- **Addresses stay in their own form.** TRON addresses are base58 (`T...`). They are compared case-insensitively and always displayed exactly as the chain writes them.
+- **Block ranges are wider.** TRON blocks are 3 seconds, so the same wall-clock window is about 4x the block count. `TRON_MAX_BLOCK_RANGE` defaults to 50,000 blocks (about 42 hours) instead of the 5-block EVM cap, because a TRON query is address-scoped and costs the same whatever the range.
+- **The default "Window" is 20 blocks** on TRON (about a minute) rather than 2 (about 24s on Ethereum), so "in a narrow window" means the same thing on both chains.
+- **What differs under the hood.** TRON has no `eth_getLogs`; the trace uses the address-scoped TRC-20 transfer endpoint, which returns no block number and no log index. Block numbers are derived from TRON's fixed 3-second slot grid and checked against `getblockbynum`; the log index is derived from the transfer itself so de-duplication still works. The adapter produces the same log shape the rest of the pipeline already consumes, which is why the graph builder, the rule engine, the feature builder and the risk model are not forked.
+- **The model is the same model.** One feature schema (`cupel.ml.v2`), the same weights, the same per-wallet drivers. The scores were fitted on Ethereum wallet behaviour, so on TRON the note next to the ranking says the scores order the triage rather than calibrating a probability.
+
+To try it, run locally with no extra configuration (the public TRON API is the default endpoint) and enter:
+
+- Address: `TVvKwC3N8WVenMRjg7Wnx72rVaxsAkFXCe`
+- Chain: TRON
+- From block `88668674`, to block `88699874` (about 26 hours of a dispersal)
+
+That address was named in a public Chainabuse report of an advance-fee fraud; the window covers the incoming payment and the split that followed. A `TRON_API_KEY` from TronGrid raises the rate limit; without one the public endpoint suspends for a few seconds when the free credit budget is exceeded, which makes wide traces slower.
 
 ## The risk model is provisional
 
@@ -101,7 +123,13 @@ Settings are environment variables, read at startup:
 | --- | --- | --- |
 | `ETHEREUM_RPC_URL` | `http://localhost:8545` | RPC endpoint for Ethereum |
 | `POLYGON_RPC_URL`, `BSC_RPC_URL`, `ARBITRUM_RPC_URL`, `BASE_RPC_URL` | unset | Additional chains; unset means the chain is disabled |
-| `MAX_BLOCK_RANGE` | `5` | Hard cap on blocks per request |
+| `MAX_BLOCK_RANGE` | `5` | Hard cap on blocks per request (EVM chains) |
+| `TRON_API_URL` | `https://api.trongrid.io` | TRON HTTP API base URL |
+| `TRON_API_KEY` | unset | TronGrid API key; raises the rate limit |
+| `TRON_MAX_BLOCK_RANGE` | `50000` | Hard cap on blocks per TRON request |
+| `TRON_MAX_TRACE_ADDRESSES` | `30` | Addresses followed per TRON trace |
+| `TRON_MAX_ROWS_PER_ADDRESS` | `400` | TRC-20 transfers read per address before the trace says it truncated |
+| `TRON_CALLS_PER_SECOND` | `5` | Client-side ceiling on TRON API calls |
 | `BLOCK_CHUNK_SIZE` | `5000` | Log query size; large ranges split and retry automatically |
 | `MAX_TOTAL_LOGS` | `20000` | Ceiling on decoded logs per request |
 | `CACHE_ENABLED`, `CACHE_TTL_SECONDS` | `true`, `900` | SQLite result cache |
@@ -123,6 +151,13 @@ A first request that produces everything, including the risk panel:
 - From block `16905890`, to block `16905894`
 - Mode: Automated Exploit Reconstruction
 
+A first request on TRON, which needs no RPC key at all:
+
+- Chain: TRON
+- Address: `TVvKwC3N8WVenMRjg7Wnx72rVaxsAkFXCe`
+- From block `88668674`, to block `88699874`
+- Mode: Automated Exploit Reconstruction
+
 ## Run it on the demo
 
 <https://cupel.onrender.com/> is the `case-tools` branch, deployed by Render on every push to that branch.
@@ -137,7 +172,7 @@ A first request that produces everything, including the risk panel:
 | Endpoint | What it does |
 | --- | --- |
 | `POST /api/analyze` | Run a trace and return the graph, findings and risk assessment |
-| `GET /api/chains` | Which chains have an RPC configured |
+| `GET /api/chains` | Which chains are configured, with address hint and default window |
 | `POST /api/cases`, `GET /api/cases` | Save and reload analyses (local installs) |
 | `POST /api/complaint-report` | Police-ready package with freeze request drafts (local installs) |
 | `POST /api/watchlist`, `POST /api/watchlist/check` | Follow a wallet, record movements since the last check (local installs) |

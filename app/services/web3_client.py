@@ -6,6 +6,7 @@ from typing import Any
 
 from web3 import Web3
 
+from app.core.addressing import EVM_CODEC
 from app.core.config import Settings
 from app.core.exceptions import RpcConnectionError, RpcQueryError
 from app.models.schemas import TokenMetadata
@@ -78,6 +79,21 @@ logger = logging.getLogger(__name__)
 
 
 class EthereumClient:
+    """EVM trace client: eth_getLogs over one chain's RPC endpoint."""
+
+    address_codec = EVM_CODEC
+
+    @property
+    def max_block_range(self) -> int:
+        return self.settings.max_block_range
+
+    @property
+    def max_trace_addresses(self) -> int:
+        return self.settings.max_trace_addresses
+
+    def normalize_address(self, address: str) -> str:
+        return self.checksum_address(address)
+
     def __init__(self, settings: Settings, rpc_url: str | None = None) -> None:
         self.settings = settings
         self.rpc_url = rpc_url or settings.ethereum_rpc_url

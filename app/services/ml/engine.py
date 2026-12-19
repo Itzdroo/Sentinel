@@ -13,6 +13,8 @@ from pathlib import Path
 
 import networkx as nx
 
+from app.core.addressing import codec_for_family
+from app.core.chains import get_chain_config
 from app.core.config import APP_DIR
 from app.models.schemas import (
     AnomalyFinding,
@@ -56,15 +58,18 @@ class MlRiskEngine:
         exchange_addresses: frozenset[str] = frozenset(),
         protocol_addresses: frozenset[str] = frozenset(),
         narrow_block_window: int = 2,
+        chain: str = "ethereum",
     ) -> MlRiskAssessment | None:
         if self.model is None:
             return None
 
+        codec = codec_for_family(get_chain_config(chain).family)
         exit_hop = resolve_exit_hop(
             events,
             target=target,
             exchange_addresses=exchange_addresses,
             protocol_addresses=protocol_addresses,
+            burn_addresses=codec.burn_addresses,
         )
         profiles = build_profiles(events, narrow_block_window=narrow_block_window)
         excluded = (
@@ -82,7 +87,7 @@ class MlRiskEngine:
         # review the whole traced graph, so every wallet is eligible there.
         downstream_only = exit_hop is not None and profile == "incident_response"
 
-        scored: list[tuple[float, str, list[Driver], int | None, list[str]]] = []
+        scored: list[tuple[float, str, str, list[Driver], int | None, list[str]]] = []
         for address, profile in profiles.items():
             if address in excluded:
                 continue
@@ -90,13 +95,13 @@ class MlRiskEngine:
             if downstream_only and hops is None:
                 continue
             score, drivers = self.model.score(profile.features)
-            scored.append((score, address, drivers, hops, profile.tx_hashes))
+            scored.append((score, address, profile.display_address, drivers, hops, profile.tx_hashes))
 
         scored.sort(key=lambda row: (-row[0], row[1]))
         ranking = [
             MlWalletRisk(
                 rank=index,
-                address=address,
+                address=display_address,
                 score=score,
                 band=_band(score, self.model),
                 hops_from_exit_hop=hops,
@@ -114,10 +119,13 @@ class MlRiskEngine:
                 evidence_tx_hashes=tx_hashes[:5],
                 explanation=_explain(drivers),
             )
-            for index, (score, address, drivers, hops, tx_hashes) in enumerate(scored[:MAX_RANKED], start=1)
+            for index, (score, address, display_address, drivers, hops, tx_hashes) in enumerate(
+                scored[:MAX_RANKED], start=1
+            )
         ]
 
         return MlRiskAssessment(
+            chain=chain,
             model_name=self.model.name,
             model_version=self.model.version,
             trained_on=self.model.trained_on,
@@ -126,7 +134,7 @@ class MlRiskEngine:
             exit_hop=exit_hop,
             ranking=ranking,
             wallets_scored=len(profiles),
-            note=_note(exit_hop, len(ranking), self.model, len(findings)),
+            note=_note(exit_hop, len(ranking), self.model, len(findings), chain),
         )
 
 
@@ -167,7 +175,7 @@ def _format_value(driver: Driver) -> str:
     return f"{driver.value:g}"
 
 
-def _note(exit_hop: ExitHop | None, ranked: int, model: RiskModel, findings: int) -> str:
+def _note(exit_hop: ExitHop | None, ranked: int, model: RiskModel, findings: int, chain: str = "ethereum") -> str:
     parts: list[str] = []
     if exit_hop is None:
         parts.append(
@@ -181,6 +189,12 @@ def _note(exit_hop: ExitHop | None, ranked: int, model: RiskModel, findings: int
         )
     if findings:
         parts.append(f"{findings} rule finding(s) on this case are reported separately from the score.")
+    if chain != "ethereum":
+        parts.append(
+            f"The model was fitted on Ethereum wallet behaviour, so on {chain.upper()} these scores order "
+            "the triage rather than calibrating a probability; the features behind each score are the same "
+            "on both chains and are read the same way."
+        )
     if model.caveat:
         parts.append(model.caveat)
     return " ".join(parts)

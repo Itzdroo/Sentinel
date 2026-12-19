@@ -27,6 +27,13 @@ class Settings(BaseModel):
     persistence_path: Path = Field(default=APP_DIR.parent / "data" / "analyzer_cache.sqlite3")
     public_demo: bool = Field(default=False)
     max_block_range: int = Field(default=5, ge=1, le=100_000)
+    tron_api_url: str = Field(default="https://api.trongrid.io")
+    tron_api_key: str | None = None
+    tron_max_block_range: int = Field(default=50_000, ge=1, le=1_000_000)
+    tron_page_limit: int = Field(default=200, ge=1, le=200)
+    tron_max_rows_per_address: int = Field(default=400, ge=1, le=10_000)
+    tron_max_trace_addresses: int = Field(default=30, ge=1, le=10_000)
+    tron_calls_per_second: int = Field(default=5, ge=1, le=50)
     database_url: str | None = None
     admin_key: str | None = None
     analytics_db_path: Path = Field(default=APP_DIR.parent / "data" / "analytics.sqlite3")
@@ -48,6 +55,13 @@ class Settings(BaseModel):
             persistence_path=Path(os.getenv("PERSISTENCE_PATH", str(APP_DIR.parent / "data" / "analyzer_cache.sqlite3"))),
             public_demo=os.getenv("PUBLIC_DEMO", "false").lower() in {"1", "true", "yes", "on"},
             max_block_range=int(os.getenv("MAX_BLOCK_RANGE", "5")),
+            tron_api_url=os.getenv("TRON_API_URL", "https://api.trongrid.io"),
+            tron_api_key=os.getenv("TRON_API_KEY") or None,
+            tron_max_block_range=int(os.getenv("TRON_MAX_BLOCK_RANGE", "50000")),
+            tron_page_limit=int(os.getenv("TRON_PAGE_LIMIT", "200")),
+            tron_max_rows_per_address=int(os.getenv("TRON_MAX_ROWS_PER_ADDRESS", "400")),
+            tron_max_trace_addresses=int(os.getenv("TRON_MAX_TRACE_ADDRESSES", "30")),
+            tron_calls_per_second=int(os.getenv("TRON_CALLS_PER_SECOND", "5")),
             database_url=os.getenv("DATABASE_URL") or None,
             admin_key=os.getenv("ADMIN_KEY") or None,
             analytics_db_path=Path(os.getenv("ANALYTICS_DB_PATH", str(APP_DIR.parent / "data" / "analytics.sqlite3"))),
