@@ -9,6 +9,7 @@ reproducible for anyone who clones the repo.
 from __future__ import annotations
 
 import hashlib
+import random
 import json
 import time
 import urllib.error
@@ -61,7 +62,18 @@ class BlockscoutClient:
                     payload = json.load(response)
             except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
                 last_error = exc
-                time.sleep(min(2 ** attempt, 8))
+                # The public instance answers 403, 429 and 500 in bursts under load and
+                # recovers on its own, so every one of those is retried with a wider gap
+                # and jitter rather than treated as a permanent failure. Retry-After is
+                # honoured when the server sends it, which is the only signal it gives
+                # that the gap was too short rather than the request being wrong.
+                wait = min(2 ** attempt, 20)
+                if isinstance(exc, urllib.error.HTTPError) and exc.headers.get("retry-after"):
+                    try:
+                        wait = max(wait, float(exc.headers["retry-after"]))
+                    except (TypeError, ValueError):
+                        pass
+                time.sleep(wait + random.uniform(0, 1.5))
                 continue
             cached.write_text(json.dumps(payload))
             return payload
