@@ -27,7 +27,10 @@ class ExchangeRegistry:
     """Known exchange/custodian wallet addresses, loaded from a JSON file.
 
     File schema: {"exchanges": [{"name": str, "chain": str, "addresses": [str]}]}.
-    Ships empty; investigators add addresses as they are confirmed.
+    The shipped file carries the TRON and Ethereum wallets explorers tag as
+    belonging to an exchange, each with the tag and the URL it was read from.
+    Investigators add or correct entries as they confirm them; an address that
+    is not in the file is simply unknown, never "not an exchange".
     """
 
     def __init__(self, path: Path | None) -> None:

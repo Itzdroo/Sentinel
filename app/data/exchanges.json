@@ -1,4 +1,563 @@
 {
-  "version": 1,
-  "exchanges": []
+  "version": 2,
+  "as_of": "2026-12-19",
+  "method": "Every address is a tag published by a block explorer, read one address at a time and recorded with the URL it came from. TRON entries: Tronscan address tags, read from the public account and USDT-holder endpoints on 2026-12-16. Ethereum entries: the public name tag on each address's Etherscan page, read one address at a time on 2026-12-19. A candidate address whose page showed no tag was dropped rather than kept on memory. The tag text is stored verbatim under labels, so a reviewer can check each address against its source URL.",
+  "scope": "tron, ethereum",
+  "limitations": [
+    "Explorer tags are the explorer's own labels, not a statement by the exchange. They can be stale or wrong.",
+    "A match here means a counterparty is a known exchange wallet. It says nothing about who controls the funds that reached it.",
+    "Individual customer deposit addresses are not published, so they are not here. The file holds the hot, cold and deposit wallets that explorers tag as belonging to an exchange.",
+    "Coverage is partial by construction. An unlabelled wallet is a gap in this file, not evidence that the counterparty is not an exchange.",
+    "Other EVM chains (Polygon, BNB Smart Chain, Arbitrum, Base) have no addresses yet. Their explorers tag wallets the same way and the same method applies.",
+    "The Ethereum list was read on 2026-12-19; re-read the source URLs before relying on it for a freeze request."
+  ],
+  "exchanges": [
+    {
+      "name": "88EX",
+      "chain": "tron",
+      "addresses": [
+        "TCXu6W8MQRHTLjrooWahJq8magHeqmkAKd"
+      ],
+      "labels": {
+        "TCXu6W8MQRHTLjrooWahJq8magHeqmkAKd": "88EX Hot Wallet 15"
+      },
+      "source": "Tronscan address tag (https://tronscan.org/#/address/<address>)",
+      "as_of": "2026-12-16"
+    },
+    {
+      "name": "8MAX",
+      "chain": "tron",
+      "addresses": [
+        "TGqLY6MH9iGAAdSBpFRVs7QcZCTUssckX5",
+        "TPH2HdoyD4HTYHi2wMjc6bjvbXExJyZ18B",
+        "TSWUmWFUUKUnNa6JDsg3Jp1WeAwXpcSyQy"
+      ],
+      "labels": {
+        "TGqLY6MH9iGAAdSBpFRVs7QcZCTUssckX5": "8MAX Hot Wallet 33",
+        "TPH2HdoyD4HTYHi2wMjc6bjvbXExJyZ18B": "8MAX Hot Wallet 34",
+        "TSWUmWFUUKUnNa6JDsg3Jp1WeAwXpcSyQy": "8MAX Hot Wallet 35"
+      },
+      "source": "Tronscan address tag (https://tronscan.org/#/address/<address>)",
+      "as_of": "2026-12-16"
+    },
+    {
+      "name": "Binance",
+      "chain": "tron",
+      "addresses": [
+        "TADfh7Q4KA9LD6WfjjjcPMNra33gNRrCkb",
+        "TAUN6FwrnwwmaEqYcckffC7wYmbaS6cBiX",
+        "TCQ8X6x9GiK4khydWVKfLJvm8H6WK3RE8B",
+        "TDB1RpAHPQdGqfb1qi8J2jLY2oGe2jSy8A",
+        "TE4mtETxcuHHbprQmQkyVSaCC48Q5yk21i",
+        "TGnBDu95RaJEaw7dJpqzHt8Sy7faayBGvj",
+        "TGpTXS67vXyPERWMC2iQSG27TosfD13HLZ",
+        "TJCo98saj6WND61g1uuKwJ9GMWMT9WkJFo",
+        "TJTKCzQpsG19CSMYF9TPtxz6wSHPSyeKfa",
+        "TNiXZSD38dwRjZ5fXKn1im8crWkfqzskvH",
+        "TTU4bhRuPEtaSWPXvvRQ7CVnyHs6cGu24e",
+        "TWd4WrZ9wn84f5x1hZhL4DHvk738ns5jwb",
+        "TYLRgzUKgLHw5wCYox2xRUkCQaWo9koP6K"
+      ],
+      "labels": {
+        "TADfh7Q4KA9LD6WfjjjcPMNra33gNRrCkb": "Binance-Hot 18",
+        "TAUN6FwrnwwmaEqYcckffC7wYmbaS6cBiX": "Binance-Hot 1",
+        "TCQ8X6x9GiK4khydWVKfLJvm8H6WK3RE8B": "Binance-Hot 14",
+        "TDB1RpAHPQdGqfb1qi8J2jLY2oGe2jSy8A": "Binance-Hot 19",
+        "TE4mtETxcuHHbprQmQkyVSaCC48Q5yk21i": "Binance-Hot 16",
+        "TGnBDu95RaJEaw7dJpqzHt8Sy7faayBGvj": "Binance-Hot 20",
+        "TGpTXS67vXyPERWMC2iQSG27TosfD13HLZ": "Binance-Hot 17",
+        "TJCo98saj6WND61g1uuKwJ9GMWMT9WkJFo": "Binance 3",
+        "TJTKCzQpsG19CSMYF9TPtxz6wSHPSyeKfa": "Binance-Hot 12",
+        "TNiXZSD38dwRjZ5fXKn1im8crWkfqzskvH": "Binance-Hot 21",
+        "TTU4bhRuPEtaSWPXvvRQ7CVnyHs6cGu24e": "Binance-Hot 15",
+        "TWd4WrZ9wn84f5x1hZhL4DHvk738ns5jwb": "Binance-Cold 2",
+        "TYLRgzUKgLHw5wCYox2xRUkCQaWo9koP6K": "Binance-Hot 13"
+      },
+      "source": "Tronscan address tag (https://tronscan.org/#/address/<address>)",
+      "as_of": "2026-12-16"
+    },
+    {
+      "name": "Bitfinex",
+      "chain": "tron",
+      "addresses": [
+        "TXFBqBbqJommqZf7BV8NNYzePh97UmJodJ"
+      ],
+      "labels": {
+        "TXFBqBbqJommqZf7BV8NNYzePh97UmJodJ": "Bitfinex"
+      },
+      "source": "Tronscan address tag (https://tronscan.org/#/address/<address>)",
+      "as_of": "2026-12-16"
+    },
+    {
+      "name": "Bitget",
+      "chain": "tron",
+      "addresses": [
+        "TJ7hhYhVhaxNx6BPyq7yFpqZrQULL3JSdb"
+      ],
+      "labels": {
+        "TJ7hhYhVhaxNx6BPyq7yFpqZrQULL3JSdb": "Bitget 9"
+      },
+      "source": "Tronscan address tag (https://tronscan.org/#/address/<address>)",
+      "as_of": "2026-12-16"
+    },
+    {
+      "name": "Bithumb",
+      "chain": "tron",
+      "addresses": [
+        "TP1V18T1UvFMA2RtFzLfa6n4BGkygHtWHZ"
+      ],
+      "labels": {
+        "TP1V18T1UvFMA2RtFzLfa6n4BGkygHtWHZ": "Bithumb Exchange Hot Wallet"
+      },
+      "source": "Tronscan address tag (https://tronscan.org/#/address/<address>)",
+      "as_of": "2026-12-16"
+    },
+    {
+      "name": "Bybit",
+      "chain": "tron",
+      "addresses": [
+        "TTH75Z9rfRgzCLNDDYBaR2WjUvuSDRtSMg",
+        "TU4vEruvZwLLkSfV9bNw12EJTPvNr7Pvaa"
+      ],
+      "labels": {
+        "TTH75Z9rfRgzCLNDDYBaR2WjUvuSDRtSMg": "Bybit Cold",
+        "TU4vEruvZwLLkSfV9bNw12EJTPvNr7Pvaa": "Bybit"
+      },
+      "source": "Tronscan address tag (https://tronscan.org/#/address/<address>)",
+      "as_of": "2026-12-16"
+    },
+    {
+      "name": "Cobo (custodian)",
+      "chain": "tron",
+      "addresses": [
+        "TCTSGYpsV7hjvaFDrjzcvWr9UU7pWyjHnR"
+      ],
+      "labels": {
+        "TCTSGYpsV7hjvaFDrjzcvWr9UU7pWyjHnR": "Cobo Custody"
+      },
+      "source": "Tronscan address tag (https://tronscan.org/#/address/<address>)",
+      "as_of": "2026-12-16"
+    },
+    {
+      "name": "Coinone",
+      "chain": "tron",
+      "addresses": [
+        "TDoyjmPJHzRFmYfCRLRsPhKjLETwd9fKr9"
+      ],
+      "labels": {
+        "TDoyjmPJHzRFmYfCRLRsPhKjLETwd9fKr9": "Coinone"
+      },
+      "source": "Tronscan address tag (https://tronscan.org/#/address/<address>)",
+      "as_of": "2026-12-16"
+    },
+    {
+      "name": "FixedFloat (instant swap)",
+      "chain": "tron",
+      "addresses": [
+        "TDoXUNZ6PajKuiUkcYg3EDSV9bnqGqsbcf"
+      ],
+      "labels": {
+        "TDoXUNZ6PajKuiUkcYg3EDSV9bnqGqsbcf": "FixedFloat Exchange Hot Wallet"
+      },
+      "source": "Tronscan address tag (https://tronscan.org/#/address/<address>)",
+      "as_of": "2026-12-16"
+    },
+    {
+      "name": "Gate.io",
+      "chain": "tron",
+      "addresses": [
+        "TBA6CypYJizwA9XdC7Ubgc5F1bxrQ7SqPt"
+      ],
+      "labels": {
+        "TBA6CypYJizwA9XdC7Ubgc5F1bxrQ7SqPt": "Gate"
+      },
+      "source": "Tronscan address tag (https://tronscan.org/#/address/<address>)",
+      "as_of": "2026-12-16"
+    },
+    {
+      "name": "Kraken",
+      "chain": "tron",
+      "addresses": [
+        "TG2CMGxnTPgQ6V58kiKd7wbyN8ewtAmY76"
+      ],
+      "labels": {
+        "TG2CMGxnTPgQ6V58kiKd7wbyN8ewtAmY76": "Kraken: Hot Wallet"
+      },
+      "source": "Tronscan address tag (https://tronscan.org/#/address/<address>)",
+      "as_of": "2026-12-16"
+    },
+    {
+      "name": "KuCoin",
+      "chain": "tron",
+      "addresses": [
+        "TK1U4Hym23Jz9fP3p8oker4A8VQdoq88Ms",
+        "TUpHuDkiCCmwaTZBHZvQdwWzGNm5t8J2b9"
+      ],
+      "labels": {
+        "TK1U4Hym23Jz9fP3p8oker4A8VQdoq88Ms": "KuCoin 10",
+        "TUpHuDkiCCmwaTZBHZvQdwWzGNm5t8J2b9": "Kucoin 4"
+      },
+      "source": "Tronscan address tag (https://tronscan.org/#/address/<address>)",
+      "as_of": "2026-12-16"
+    },
+    {
+      "name": "MEXC",
+      "chain": "tron",
+      "addresses": [
+        "TB37WWozkkenGVYWD7Do2N5WT2CedqDktJ",
+        "TEPSrSYPDSQ7yXpMFPq91Fb1QEWpMkRGfn"
+      ],
+      "labels": {
+        "TB37WWozkkenGVYWD7Do2N5WT2CedqDktJ": "MXC 2",
+        "TEPSrSYPDSQ7yXpMFPq91Fb1QEWpMkRGfn": "MXC"
+      },
+      "source": "Tronscan address tag (https://tronscan.org/#/address/<address>)",
+      "as_of": "2026-12-16"
+    },
+    {
+      "name": "MaskEX",
+      "chain": "tron",
+      "addresses": [
+        "TBuewzfShUacG3T7C78P5oaQF8xV31iB79",
+        "TEo4Sgfjhr6SqmcGHfeMzsmjjShmSwU1Yk",
+        "THZFs43mD3vqrsS6fNvrKPhyBQfGEno4Ae",
+        "TXrQGFo7HZtZaomQFh8kHPeK1fPoS6htDH"
+      ],
+      "labels": {
+        "TBuewzfShUacG3T7C78P5oaQF8xV31iB79": "MaskEX Hot Wallet 25",
+        "TEo4Sgfjhr6SqmcGHfeMzsmjjShmSwU1Yk": "MaskEX Hot Wallet 61",
+        "THZFs43mD3vqrsS6fNvrKPhyBQfGEno4Ae": "MaskEX Hot Wallet 59",
+        "TXrQGFo7HZtZaomQFh8kHPeK1fPoS6htDH": "MaskEX Hot Wallet 58"
+      },
+      "source": "Tronscan address tag (https://tronscan.org/#/address/<address>)",
+      "as_of": "2026-12-16"
+    },
+    {
+      "name": "OKX",
+      "chain": "tron",
+      "addresses": [
+        "TLaGjwhvA8XQYSxFAcAXy7Dvuue9eGYitv"
+      ],
+      "labels": {
+        "TLaGjwhvA8XQYSxFAcAXy7Dvuue9eGYitv": "OKX Hot Wallet 8"
+      },
+      "source": "Tronscan address tag (https://tronscan.org/#/address/<address>)",
+      "as_of": "2026-12-16"
+    },
+    {
+      "name": "Ourbit",
+      "chain": "tron",
+      "addresses": [
+        "TJP6zoGwWwUmANvMdrtqYq9iWA8qMAAY4q"
+      ],
+      "labels": {
+        "TJP6zoGwWwUmANvMdrtqYq9iWA8qMAAY4q": "OURBIT Exchange Reserves"
+      },
+      "source": "Tronscan address tag (https://tronscan.org/#/address/<address>)",
+      "as_of": "2026-12-16"
+    },
+    {
+      "name": "Urban Crypto",
+      "chain": "tron",
+      "addresses": [
+        "TWm5Rmboo1dSLQGuRaQTNAuqtWnxLqgjYa"
+      ],
+      "labels": {
+        "TWm5Rmboo1dSLQGuRaQTNAuqtWnxLqgjYa": "Urban Crypto Exchange Hot Wallet"
+      },
+      "source": "Tronscan address tag (https://tronscan.org/#/address/<address>)",
+      "as_of": "2026-12-16"
+    },
+    {
+      "name": "VIR8",
+      "chain": "tron",
+      "addresses": [
+        "TYR4w7SWcaWCHHoTvvR5aVWh6y7pa6wgdK"
+      ],
+      "labels": {
+        "TYR4w7SWcaWCHHoTvvR5aVWh6y7pa6wgdK": "VIR8 Hot Wallet 1"
+      },
+      "source": "Tronscan address tag (https://tronscan.org/#/address/<address>)",
+      "as_of": "2026-12-16"
+    },
+    {
+      "name": "Binance",
+      "chain": "ethereum",
+      "addresses": [
+        "0x0681d8Db095565FE8A346fA0277bFfdE9C0eDBBF",
+        "0x21a31Ee1afC51d94C2eFcCAa2092aD1028285549",
+        "0x28C6c06298d514Db089934071355E5743bf21d60",
+        "0x3f5CE5FBFe3E9af3971dD833D26bA9b5C936f0bE",
+        "0x4976A4A02f38326660D17bf34b431dC6e2eb2327",
+        "0x4E9ce36E442e55EcD9025B9a6E0D88485d628A67",
+        "0x564286362092D8e7936f0549571a803B203aAceD",
+        "0x56Eddb7aa87536c09CCc2793473599fD21A8b17F",
+        "0x5a52E96BAcdaBb82fd05763E25335261B270Efcb",
+        "0x9696f59E4d72E237BE84fFD425DCaD154Bf96976",
+        "0xBE0eB53F46cd790Cd13851d5EFf43D12404d33E8",
+        "0xD551234Ae421e3BCBA99A0Da6d736074f22192FF",
+        "0xDFd5293D8e347dFe59E90eFd55b2956a1343963d",
+        "0xF977814e90dA44bFA03b6295A0616a897441aceC",
+        "0xfE9e8709d3215310075d67E3ed32A380CCf451C8"
+      ],
+      "labels": {
+        "0x0681d8Db095565FE8A346fA0277bFfdE9C0eDBBF": "Binance 4",
+        "0x21a31Ee1afC51d94C2eFcCAa2092aD1028285549": "Binance 15",
+        "0x28C6c06298d514Db089934071355E5743bf21d60": "Binance 14",
+        "0x3f5CE5FBFe3E9af3971dD833D26bA9b5C936f0bE": "Binance",
+        "0x4976A4A02f38326660D17bf34b431dC6e2eb2327": "Binance 20",
+        "0x4E9ce36E442e55EcD9025B9a6E0D88485d628A67": "Binance 6",
+        "0x564286362092D8e7936f0549571a803B203aAceD": "Binance 3",
+        "0x56Eddb7aa87536c09CCc2793473599fD21A8b17F": "Binance 17",
+        "0x5a52E96BAcdaBb82fd05763E25335261B270Efcb": "Binance: Cold Wallet 28",
+        "0x9696f59E4d72E237BE84fFD425DCaD154Bf96976": "Binance 18",
+        "0xBE0eB53F46cd790Cd13851d5EFf43D12404d33E8": "Binance: Cold Wallet 7",
+        "0xD551234Ae421e3BCBA99A0Da6d736074f22192FF": "Binance 2",
+        "0xDFd5293D8e347dFe59E90eFd55b2956a1343963d": "Binance 16",
+        "0xF977814e90dA44bFA03b6295A0616a897441aceC": "Binance: Cold Wallet 20",
+        "0xfE9e8709d3215310075d67E3ed32A380CCf451C8": "Binance 5"
+      },
+      "kinds": {
+        "0x0681d8Db095565FE8A346fA0277bFfdE9C0eDBBF": "unknown",
+        "0x21a31Ee1afC51d94C2eFcCAa2092aD1028285549": "unknown",
+        "0x28C6c06298d514Db089934071355E5743bf21d60": "unknown",
+        "0x3f5CE5FBFe3E9af3971dD833D26bA9b5C936f0bE": "unknown",
+        "0x4976A4A02f38326660D17bf34b431dC6e2eb2327": "unknown",
+        "0x4E9ce36E442e55EcD9025B9a6E0D88485d628A67": "unknown",
+        "0x564286362092D8e7936f0549571a803B203aAceD": "unknown",
+        "0x56Eddb7aa87536c09CCc2793473599fD21A8b17F": "unknown",
+        "0x5a52E96BAcdaBb82fd05763E25335261B270Efcb": "cold",
+        "0x9696f59E4d72E237BE84fFD425DCaD154Bf96976": "unknown",
+        "0xBE0eB53F46cd790Cd13851d5EFf43D12404d33E8": "cold",
+        "0xD551234Ae421e3BCBA99A0Da6d736074f22192FF": "unknown",
+        "0xDFd5293D8e347dFe59E90eFd55b2956a1343963d": "unknown",
+        "0xF977814e90dA44bFA03b6295A0616a897441aceC": "cold",
+        "0xfE9e8709d3215310075d67E3ed32A380CCf451C8": "unknown"
+      },
+      "source": "Etherscan public name tag (https://etherscan.io/address/<address>)",
+      "as_of": "2026-12-19"
+    },
+    {
+      "name": "Bitfinex",
+      "chain": "ethereum",
+      "addresses": [
+        "0x742d35Cc6634C0532925a3b844Bc454e4438f44e",
+        "0x876EabF441B2EE5B5b0554Fd502a8E0600950cFa"
+      ],
+      "labels": {
+        "0x742d35Cc6634C0532925a3b844Bc454e4438f44e": "Bitfinex 2",
+        "0x876EabF441B2EE5B5b0554Fd502a8E0600950cFa": "Bitfinex 3"
+      },
+      "kinds": {
+        "0x742d35Cc6634C0532925a3b844Bc454e4438f44e": "unknown",
+        "0x876EabF441B2EE5B5b0554Fd502a8E0600950cFa": "unknown"
+      },
+      "source": "Etherscan public name tag (https://etherscan.io/address/<address>)",
+      "as_of": "2026-12-19"
+    },
+    {
+      "name": "Bybit",
+      "chain": "ethereum",
+      "addresses": [
+        "0x1Db92e2EeBC8E0c075a02BeA49a2935BcD2dFCF4",
+        "0xf89d7b9c864f589bbF53a82105107622B35EaA40"
+      ],
+      "labels": {
+        "0x1Db92e2EeBC8E0c075a02BeA49a2935BcD2dFCF4": "Bybit: Cold Wallet 1",
+        "0xf89d7b9c864f589bbF53a82105107622B35EaA40": "Bybit: Hot Wallet"
+      },
+      "kinds": {
+        "0x1Db92e2EeBC8E0c075a02BeA49a2935BcD2dFCF4": "cold",
+        "0xf89d7b9c864f589bbF53a82105107622B35EaA40": "hot"
+      },
+      "source": "Etherscan public name tag (https://etherscan.io/address/<address>)",
+      "as_of": "2026-12-19"
+    },
+    {
+      "name": "Coinbase",
+      "chain": "ethereum",
+      "addresses": [
+        "0x3cD751E6b0078Be393132286c442345e5DC49699",
+        "0x503828976D22510aad0201ac7EC88293211D23Da",
+        "0x7c195D981AbFdC3DdeCd2CA0FeD0958430488e34",
+        "0xA9D1e08C7793af67e9d92fe308d5697FB81d3E43",
+        "0xb5d85CBf7cB3EE0D56b3bB207D5Fc4B82f43F511",
+        "0xeb2629a2734e272bcc07bda959863f316f4bd4cf"
+      ],
+      "labels": {
+        "0x3cD751E6b0078Be393132286c442345e5DC49699": "Coinbase 33",
+        "0x503828976D22510aad0201ac7EC88293211D23Da": "Coinbase 12",
+        "0x7c195D981AbFdC3DdeCd2CA0FeD0958430488e34": "Coinbase 4",
+        "0xA9D1e08C7793af67e9d92fe308d5697FB81d3E43": "Coinbase 10",
+        "0xb5d85CBf7cB3EE0D56b3bB207D5Fc4B82f43F511": "Coinbase 44",
+        "0xeb2629a2734e272bcc07bda959863f316f4bd4cf": "Coinbase 54"
+      },
+      "kinds": {
+        "0x3cD751E6b0078Be393132286c442345e5DC49699": "unknown",
+        "0x503828976D22510aad0201ac7EC88293211D23Da": "unknown",
+        "0x7c195D981AbFdC3DdeCd2CA0FeD0958430488e34": "unknown",
+        "0xA9D1e08C7793af67e9d92fe308d5697FB81d3E43": "unknown",
+        "0xb5d85CBf7cB3EE0D56b3bB207D5Fc4B82f43F511": "unknown",
+        "0xeb2629a2734e272bcc07bda959863f316f4bd4cf": "unknown"
+      },
+      "source": "Etherscan public name tag (https://etherscan.io/address/<address>)",
+      "as_of": "2026-12-19"
+    },
+    {
+      "name": "Crypto.com",
+      "chain": "ethereum",
+      "addresses": [
+        "0x46340b20830761efd32832A74d7169B29FEB9758",
+        "0x6262998Ced04146fA42253a5C0AF90CA02dfd2A3"
+      ],
+      "labels": {
+        "0x46340b20830761efd32832A74d7169B29FEB9758": "Crypto.com 12",
+        "0x6262998Ced04146fA42253a5C0AF90CA02dfd2A3": "Crypto.com 1"
+      },
+      "kinds": {
+        "0x46340b20830761efd32832A74d7169B29FEB9758": "unknown",
+        "0x6262998Ced04146fA42253a5C0AF90CA02dfd2A3": "unknown"
+      },
+      "source": "Etherscan public name tag (https://etherscan.io/address/<address>)",
+      "as_of": "2026-12-19"
+    },
+    {
+      "name": "Gate.io",
+      "chain": "ethereum",
+      "addresses": [
+        "0x0D0707963952f2fBA59dD06f2b425ace40b492Fe"
+      ],
+      "labels": {
+        "0x0D0707963952f2fBA59dD06f2b425ace40b492Fe": "Gate Deposit: 0x0d0707963952f2fba59dd06f2b425ace40b492fe"
+      },
+      "kinds": {
+        "0x0D0707963952f2fBA59dD06f2b425ace40b492Fe": "deposit"
+      },
+      "source": "Etherscan public name tag (https://etherscan.io/address/<address>)",
+      "as_of": "2026-12-19"
+    },
+    {
+      "name": "Gemini",
+      "chain": "ethereum",
+      "addresses": [
+        "0xD24400ae8BfEBb18cA49Be86258a3C749cf46853"
+      ],
+      "labels": {
+        "0xD24400ae8BfEBb18cA49Be86258a3C749cf46853": "Gemini"
+      },
+      "kinds": {
+        "0xD24400ae8BfEBb18cA49Be86258a3C749cf46853": "unknown"
+      },
+      "source": "Etherscan public name tag (https://etherscan.io/address/<address>)",
+      "as_of": "2026-12-19"
+    },
+    {
+      "name": "HTX (Huobi)",
+      "chain": "ethereum",
+      "addresses": [
+        "0x18709E89BD403f470088aBDAcEbE86CC60dda12e"
+      ],
+      "labels": {
+        "0x18709E89BD403f470088aBDAcEbE86CC60dda12e": "Huobi: Recovery"
+      },
+      "kinds": {
+        "0x18709E89BD403f470088aBDAcEbE86CC60dda12e": "unknown"
+      },
+      "source": "Etherscan public name tag (https://etherscan.io/address/<address>)",
+      "as_of": "2026-12-19"
+    },
+    {
+      "name": "Kraken",
+      "chain": "ethereum",
+      "addresses": [
+        "0x267be1C1D684F78cb4F6a176C4911b741E4Ffdc0",
+        "0x2910543Af39abA0Cd09dBb2D50200b3E800A63D2",
+        "0xDA9dfA130Df4dE4673b89022EE50ff26f6EA73Cf",
+        "0xE853c56864A2ebe4576a807D26Fdc4A0adA51919",
+        "0xaE2D4617c862309A3d75A0fFB358c7a5009c673F"
+      ],
+      "labels": {
+        "0x267be1C1D684F78cb4F6a176C4911b741E4Ffdc0": "Kraken 4",
+        "0x2910543Af39abA0Cd09dBb2D50200b3E800A63D2": "Kraken 1",
+        "0xDA9dfA130Df4dE4673b89022EE50ff26f6EA73Cf": "Kraken 13",
+        "0xE853c56864A2ebe4576a807D26Fdc4A0adA51919": "Kraken 3",
+        "0xaE2D4617c862309A3d75A0fFB358c7a5009c673F": "Kraken 10"
+      },
+      "kinds": {
+        "0x267be1C1D684F78cb4F6a176C4911b741E4Ffdc0": "unknown",
+        "0x2910543Af39abA0Cd09dBb2D50200b3E800A63D2": "unknown",
+        "0xDA9dfA130Df4dE4673b89022EE50ff26f6EA73Cf": "unknown",
+        "0xE853c56864A2ebe4576a807D26Fdc4A0adA51919": "unknown",
+        "0xaE2D4617c862309A3d75A0fFB358c7a5009c673F": "unknown"
+      },
+      "source": "Etherscan public name tag (https://etherscan.io/address/<address>)",
+      "as_of": "2026-12-19"
+    },
+    {
+      "name": "KuCoin",
+      "chain": "ethereum",
+      "addresses": [
+        "0x2B5634C42055806a59e9107ED44D43c426E58258",
+        "0x689C56AEf474Df92D44A1B70850f808488F9769C",
+        "0xa1D8d972560C2f8144AF871Db508F0B0B10a3fBf"
+      ],
+      "labels": {
+        "0x2B5634C42055806a59e9107ED44D43c426E58258": "KuCoin 1",
+        "0x689C56AEf474Df92D44A1B70850f808488F9769C": "KuCoin 2",
+        "0xa1D8d972560C2f8144AF871Db508F0B0B10a3fBf": "KuCoin 3"
+      },
+      "kinds": {
+        "0x2B5634C42055806a59e9107ED44D43c426E58258": "unknown",
+        "0x689C56AEf474Df92D44A1B70850f808488F9769C": "unknown",
+        "0xa1D8d972560C2f8144AF871Db508F0B0B10a3fBf": "unknown"
+      },
+      "source": "Etherscan public name tag (https://etherscan.io/address/<address>)",
+      "as_of": "2026-12-19"
+    },
+    {
+      "name": "OKX",
+      "chain": "ethereum",
+      "addresses": [
+        "0x6cC5F688a315f3dC28A7781717a9A798a59fDA7b"
+      ],
+      "labels": {
+        "0x6cC5F688a315f3dC28A7781717a9A798a59fDA7b": "OKX"
+      },
+      "kinds": {
+        "0x6cC5F688a315f3dC28A7781717a9A798a59fDA7b": "unknown"
+      },
+      "source": "Etherscan public name tag (https://etherscan.io/address/<address>)",
+      "as_of": "2026-12-19"
+    },
+    {
+      "name": "Poloniex",
+      "chain": "ethereum",
+      "addresses": [
+        "0x32Be343B94f860124dC4fEe278FDCBD38C102D88"
+      ],
+      "labels": {
+        "0x32Be343B94f860124dC4fEe278FDCBD38C102D88": "Poloniex 1"
+      },
+      "kinds": {
+        "0x32Be343B94f860124dC4fEe278FDCBD38C102D88": "unknown"
+      },
+      "source": "Etherscan public name tag (https://etherscan.io/address/<address>)",
+      "as_of": "2026-12-19"
+    },
+    {
+      "name": "Robinhood",
+      "chain": "ethereum",
+      "addresses": [
+        "0x40B38765696e3d5d8d9d834D8AaD4bB6e418E489"
+      ],
+      "labels": {
+        "0x40B38765696e3d5d8d9d834D8AaD4bB6e418E489": "Robinhood"
+      },
+      "kinds": {
+        "0x40B38765696e3d5d8d9d834D8AaD4bB6e418E489": "unknown"
+      },
+      "source": "Etherscan public name tag (https://etherscan.io/address/<address>)",
+      "as_of": "2026-12-19"
+    }
+  ]
 }
