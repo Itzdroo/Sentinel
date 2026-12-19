@@ -515,6 +515,12 @@ class TrailReport(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     root: str
+    #: The token this trail followed. The walk is per-token by construction: a
+    #: payout is only a step if it is denominated in this token, so a case that
+    #: moved other tokens, or NFTs, has no trail for them. Saying which token was
+    #: followed is what keeps a per-token answer from reading as a statement
+    #: about the whole wallet.
+    token_symbol: str | None = None
     max_hops: int = Field(default=0, ge=0)
     hops: list[TrailHop] = Field(default_factory=list)
     dust_links: list[DustLink] = Field(default_factory=list)
