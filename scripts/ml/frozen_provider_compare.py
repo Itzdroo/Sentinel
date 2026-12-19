@@ -63,6 +63,32 @@ def rank_report(pairs: list[tuple[float, int]]) -> dict:
     return report
 
 
+def verify_cached(
+    cache: WalletHistoryCache, addresses: list[str], pages: int, fresh: WalletHistoryProvider
+) -> dict:
+    """Re-read wallets the cache already answered and compare the counts.
+
+    A cache that returns different rows for the same wallet would make the
+    comparison a measurement of the cache rather than of the provider, so the
+    run refuses to finish on a disagreement. ``fresh`` is a provider over a
+    throwaway cache, so its answers come from the source.
+    """
+
+    disagreements = []
+    checked = 0
+    for address in addresses:
+        cached = cache.get(address, "ethereum", pages, "alchemy:eth")
+        if cached is None:
+            continue
+        checked += 1
+        reread = fresh.history_with_source(address)
+        if len(reread.events) != len(cached[0]):
+            disagreements.append(
+                {"address_tail": address[-6:], "cached_rows": len(cached[0]), "fresh_rows": len(reread.events)}
+            )
+    return {"checked": checked, "disagreements": disagreements}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--provider", choices=("alchemy", "blockscout"), default="alchemy")
@@ -72,6 +98,12 @@ def main() -> int:
     parser.add_argument("--frozen", default=str(FROZEN))
     parser.add_argument("--model", default=str(DEPLOYED))
     parser.add_argument("--write", type=Path, default=None)
+    parser.add_argument(
+        "--verify-cached",
+        type=int,
+        default=0,
+        help="re-read this many already-cached wallets and stop on a row-count disagreement",
+    )
     parser.add_argument(
         "--dry-run",
         action="store_true",
@@ -133,8 +165,26 @@ def main() -> int:
         same_rows_baseline.append((base_score, label))
         same_rows_candidate.append((new_score, label))
 
+    verification = {"checked": 0, "disagreements": []}
+    if args.verify_cached and not args.dry_run:
+        import tempfile
+
+        seen = [str(row["address"]).lower() for row in rows][: args.verify_cached]
+        with tempfile.TemporaryDirectory() as scratch:
+            fresh = WalletHistoryProvider(
+                WalletHistoryCache(Path(scratch) / "fresh.sqlite3"),
+                budget=HistoryBudget(pages=2),
+                alchemy_rpc_url=rpc_url,
+                alchemy_pages=args.pages,
+            )
+            verification = verify_cached(provider.cache, seen, provider.alchemy_depth(), fresh)
+        if verification["disagreements"]:
+            print(json.dumps({"stopped": "cached rows disagree with a fresh read", **verification}, indent=2))
+            return 3
+
     report = {
         "provider": args.provider,
+        "cache_verified": verification,
         "pages": args.pages,
         "dry_run": args.dry_run,
         "statuses": dict(sorted(statuses.items())),
